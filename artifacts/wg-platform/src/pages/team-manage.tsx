@@ -292,30 +292,6 @@ export default function TeamManagePage() {
     });
   }
 
-  async function leaveTeam() {
-    if (!window.confirm("Are you sure you want to leave this clan?")) return;
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/teams/${id}/leave`, { method: "POST", credentials: "include" });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        setError(data?.error ?? "Could not leave the team.");
-        return;
-      }
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: getGetTeamQueryKey(id) }),
-        qc.invalidateQueries({ queryKey: ["/api/teams"] }),
-        qc.invalidateQueries({ queryKey: ["my-team"] }),
-      ]);
-      navigate("/teams");
-    } catch {
-      setError("Could not leave the team right now. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function changeLogo(file: File) {
     setLogoBusy(true);
     setError("");
@@ -383,15 +359,6 @@ export default function TeamManagePage() {
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-3xl font-black tracking-tight text-white">Manage Clan</h1>
             <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-2 border border-zinc-700 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                onClick={leaveTeam}
-                disabled={busy}
-              >
-                <UserMinus className="h-4 w-4" /> {busy ? "Leaving…" : "Leave Clan"}
-              </Button>
               <Button variant="ghost" size="sm" className="gap-2 text-zinc-400 hover:text-white" asChild>
                 <Link href={`/teams/${id}`}><ArrowLeft className="h-4 w-4" /> View public profile</Link>
               </Button>

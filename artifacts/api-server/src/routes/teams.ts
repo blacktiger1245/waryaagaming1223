@@ -695,46 +695,9 @@ router.post("/teams/:id/transfer", async (req, res) => {
 });
 
 // ── POST /teams/:id/leave (any member) ────────────────────────────────────────
-// A President may not leave while other members would be left without a
-// President — they must transfer ownership first. Other roles leave freely.
-router.post("/teams/:id/leave", async (req, res) => {
-  if (!req.session?.userId) return res.status(401).json({ error: "Login required" });
-  const teamId = Number(req.params.id);
-  if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
-  const uid = req.session.userId!;
-
-  const { team, role } = await resolveTeamWithCheck(req, teamId);
-  if (!team) return res.status(404).json({ error: "Team not found" });
-  if (role === "president") {
-    const [others] = await db
-      .select({ n: sql<number>`count(*)` })
-      .from(playersTable)
-      .where(sql`${playersTable.teamId} = ${teamId} AND ${playersTable.id} <> ${uid}`);
-    if (Number(others?.n ?? 0) > 0) {
-      return res.status(400).json({
-        error: "You are the President and cannot leave while other members remain. Transfer ownership to a teammate first.",
-      });
-    }
-  }
-
-  await db.transaction(async (tx) => {
-    await tx.update(playersTable).set({ teamId: null, isFreeAgent: true }).where(eq(playersTable.id, uid));
-    const [remaining] = await tx.select({ n: sql<number>`count(*)` }).from(playersTable).where(eq(playersTable.teamId, teamId));
-    const members = Number(remaining?.n ?? 0);
-    if (members === 0) {
-      await tx.execute(sql`UPDATE news SET team_id = NULL WHERE team_id = ${teamId}`);
-      await tx.execute(sql`UPDATE tournament_participants SET team_id = NULL WHERE team_id = ${teamId}`);
-      await tx.delete(teamsTable).where(eq(teamsTable.id, teamId));
-    } else {
-      await tx.update(teamsTable).set({
-        presidentId: team.presidentId === uid ? null : team.presidentId,
-        coachId: team.coachId === uid ? null : team.coachId,
-        captainId: team.captainId === uid ? null : team.captainId,
-      } as any).where(eq(teamsTable.id, teamId));
-    }
-  });
-
-  return res.json({ ok: true, removed: true });
+// Leaving a clan is disabled — players cannot leave their clan.
+router.post("/teams/:id/leave", async (_req, res) => {
+  return res.status(403).json({ error: "Leaving a clan is not allowed." });
 });
 
 // ── GET /teams/:id/squad-images ───────────────────────────────────────────────

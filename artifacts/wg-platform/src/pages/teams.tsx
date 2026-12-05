@@ -73,7 +73,6 @@ export default function TeamsPage() {
   const { user, isLoggedIn } = useAuth();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
-  const [leaveError, setLeaveError] = useState<string | null>(null);
   const [deviceModalOpen, setDeviceModalOpen] = useState(false);
   const [activeDivision, setActiveDivision] = useState<"all" | "serie_a" | "serie_b">("all");
   const { data: myTeam, isLoading: myTeamLoading } = useQuery<any | null>({
@@ -136,42 +135,18 @@ export default function TeamsPage() {
       return data;
     },
     onSuccess: async () => {
-      setLeaveError(null);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["team-invites", "mine"] }),
         qc.invalidateQueries({ queryKey: ["my-team"] }),
         qc.invalidateQueries({ queryKey: ["teams"] }),
       ]);
     },
-    onError: (err: Error) => setLeaveError(err.message),
   });
 
   // Every clan is listed by default — the division tabs are optional filters.
   const allClans = teams ?? [];
   const serieA = allClans.filter((t) => (t as any).division !== "serie_b");
   const serieB = allClans.filter((t) => (t as any).division === "serie_b");
-
-  async function leaveTeam() {
-    if (!myTeam) return;
-    const ok = window.confirm("Are you sure you want to leave this clan?");
-    if (!ok) return;
-    setLeaveError(null);
-    try {
-      const res = await fetch(`/api/teams/${myTeam.id}/leave`, { method: "POST", credentials: "include" });
-      const data = await res.json();
-      if (!res.ok) {
-        setLeaveError(data.error ?? "Could not leave the team.");
-        return;
-      }
-      // Update state immediately without a full reload.
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["my-team"] }),
-        qc.invalidateQueries({ queryKey: ["teams"] }),
-      ]);
-    } catch {
-      setLeaveError("Could not leave the team right now. Please try again.");
-    }
-  }
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -191,12 +166,6 @@ export default function TeamsPage() {
                   <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
                     <Button onClick={() => setDeviceModalOpen(true)} className="wg-btn-pill gap-2 font-bold uppercase tracking-wide">
                       Add Your Details
-                    </Button>
-                    <Button
-                      onClick={leaveTeam}
-                      className="flex items-center justify-center gap-2 bg-transparent border border-destructive/50 text-destructive font-bold uppercase tracking-wide hover:bg-destructive/10"
-                    >
-                      Leave Your Clan
                     </Button>
                   </div>
                 ) : registrationOpen && holdsPresidentRole ? (
@@ -227,9 +196,6 @@ export default function TeamsPage() {
               </div>
             )}
           </div>
-          {leaveError && (
-            <div className="text-sm text-red-400 mt-3">⚠ {leaveError}</div>
-          )}
         </div>
 
         {isLoggedIn && pendingInvites.length > 0 && (
