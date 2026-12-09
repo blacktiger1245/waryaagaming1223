@@ -20,8 +20,10 @@ import {
   clanRegistrationsTable,
   clanRegistrationLogsTable,
   donationsTable,
+  coinTransactionsTable,
+  coinSpendsTable,
 } from "@workspace/db";
-import { eq, desc, and, inArray, notInArray, or, type AnyColumn, sql } from "drizzle-orm";
+import { eq, desc, and, inArray, notInArray, or, type AnyColumn, sql, aliasedTable } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { advanceKnockoutWinner, computeWinnerFromResult, syncKnockoutProgression } from "../lib/knockout";
 import { registerTeamParticipant, saveTournamentLineup } from "../lib/clan-registration";
@@ -1850,7 +1852,108 @@ router.post("/admin/tournaments/:id/generate-knockout", requireAdmin, async (req
   return res.status(400).json({ error: "This tournament format does not support a separate Knock-out stage" });
 });
 
-// Participants list for a tournament — used by the group-stage / league preview
+// POST /admin/tournaments/:id/start-second-stage — seeds PO→QF→SF→Final bracket from Stage 1 standings
+router.post("/admin/tournaments/:id/start-second-stage", requireAdmin, async (req, res) => {
+  const tournamentId = Number(req.params.id);
+  const [tournament] = await db.select().from(tournamentsTable).where(eq(tournamentsTable.id, tournamentId));
+  if (!tournament) return res.status(404).json({ error: "Tournament not found" });
+  const isTeamTournament = tournament.tournamentType === "team";
+  const isClanTournament = Boolean(tournament.isClanTournament);
+  if (!isTeamTournament && !isClanTournament) {
+    return res.status(400).json({ error: "Only clan / team tournaments can start a second stage" });
+  }
+  const existingKo = await db
+    .select({ id: matchesTable.id, parentMatch1Id: matchesTable.parentMatch1Id, nextMatchId: matchesTable.nextMatchId })
+    .from(matchesTable)
+    .where(and(eq(matchesTable.tournamentId, tournamentId), eq(matchesTable.stage, 2)));
+  if (existingKo.length > 0) {
+    const linked = existingKo.some((r) => r.parentMatch1Id != null || r.nextMatchId != null);
+    if (linked) {
+      return res.json({ generated: 0, alreadyGenerated: true, message: "The 2nd Stage has already been started." });
+    }
+    await db.delete(matchesTable).where(and(eq(matchesTable.tournamentId, tournamentId), eq(matchesTable.stage, 2)));
+  }
+  // Fetch enrolled participants (clans/teams) for this tournament
+  const raw = await db
+    .select({
+      participantId: tournamentParticipantsTable.id,
+      playerId: tournamentParticipantsTable.teamId,
+      teamName: teamsTable.name,
+    })
+    .from(tournamentParticipantsTable)
+    .leftJoin(teamsTable, eq(tournamentParticipantsTable.teamId, teamsTable.id))
+    .where(eq(tournamentParticipantsTable.tournamentId, tournamentId));
+
+  const participants: Array<{ id: number; playerId: number; name: string }> = raw.map((r) => ({
+    id: r.participantId,
+    playerId: r.playerId ?? 0,
+    name: r.teamName ?? `Team ${r.playerId}`,
+  }));
+
+  const ranked = await computeRoundRobinStandings(tournamentId, participants);
+  if (ranked.length < 2) {
+    return res.status(400).json({ error: "Not enough ranked participants for a second stage" });
+  }
+  const top10 = ranked.slice(0, 10).map((p) => ({ id: p.id, playerId: p.playerId, name: p.name }));
+  const [maxRrRoundRow] = await db
+    .select({ r: matchesTable.round })
+    .from(matchesTable)
+    .where(and(eq(matchesTable.tournamentId, tournamentId), eq(matchesTable.stage, 1)))
+    .orderBy(desc(matchesTable.round))
+    .limit(1);
+  const startRound = (maxRrRoundRow?.r ?? 0) + 1;
+  const t = (idx: number) => top10[idx];
+  const nodes = [
+    { round: startRound, roundName: "Play-off 1", stage: 2, participant1Id: t(4)?.playerId ?? null, participant1Name: t(4)?.name ?? null, participant2Id: t(7)?.playerId ?? null, participant2Name: t(7)?.name ?? null, parent1: null, parent2: null },
+    { round: startRound, roundName: "Play-off 2", stage: 2, participant1Id: t(5)?.playerId ?? null, participant1Name: t(5)?.name ?? null, participant2Id: t(6)?.playerId ?? null, participant2Name: t(6)?.name ?? null, parent1: null, parent2: null },
+    { round: startRound + 1, roundName: "Quarter-final 1", stage: 2, participant1Id: t(2)?.playerId ?? null, participant1Name: t(2)?.name ?? null, participant2Id: null, participant2Name: null, parent1: null, parent2: 1 },
+    { round: startRound + 1, roundName: "Quarter-final 2", stage: 2, participant1Id: t(3)?.playerId ?? null, participant1Name: t(3)?.name ?? null, participant2Id: null, participant2Name: null, parent1: null, parent2: 0 },
+    { round: startRound + 2, roundName: "Semi-final 1", stage: 2, participant1Id: t(0)?.playerId ?? null, participant1Name: t(0)?.name ?? null, participant2Id: null, participant2Name: null, parent1: null, parent2: 3 },
+    { round: startRound + 2, roundName: "Semi-final 2", stage: 2, participant1Id: t(1)?.playerId ?? null, participant1Name: t(1)?.name ?? null, participant2Id: null, participant2Name: null, parent1: null, parent2: 2 },
+    { round: startRound + 3, roundName: "Grand Final", stage: 2, participant1Id: null, participant1Name: null, participant2Id: null, participant2Name: null, parent1: 4, parent2: 5 },
+  ];
+  const links = nodes.map((n, i) => {
+    let next: number | null = null;
+    let nextSlot: number | null = null;
+    for (let j = 0; j < nodes.length; j++) {
+      if (nodes[j].parent1 === i) { next = j; nextSlot = 1; break; }
+      if (nodes[j].parent2 === i) { next = j; nextSlot = 2; break; }
+    }
+    return { index: i, parent1: n.parent1, parent2: n.parent2, next, nextSlot };
+  });
+  const rows: Array<typeof matchesTable.$inferInsert> = nodes.map((n) => ({
+    tournamentId,
+    round: n.round,
+    roundName: n.roundName,
+    stage: n.stage,
+    status: "scheduled",
+    participant1Id: n.participant1Id,
+    participant1Name: n.participant1Name,
+    participant2Id: n.participant2Id,
+    participant2Name: n.participant2Name,
+  }));
+  let inserted: Array<typeof matchesTable.$inferSelect> = [];
+  await db.transaction(async (tx) => {
+    inserted = await tx.insert(matchesTable).values(rows).returning();
+    for (const l of links) {
+      const set: Partial<typeof matchesTable.$inferInsert> = {};
+      if (l.parent1 != null) set.parentMatch1Id = inserted[l.parent1].id;
+      if (l.parent2 != null) set.parentMatch2Id = inserted[l.parent2].id;
+      if (l.next != null) { set.nextMatchId = inserted[l.next].id; set.nextSlot = l.nextSlot ?? 1; }
+      if (Object.keys(set).length > 0) {
+        await tx.update(matchesTable).set(set).where(eq(matchesTable.id, inserted[l.index].id));
+      }
+    }
+  });
+  await syncKnockoutProgression(tournamentId, 2);
+  return res.json({
+    generated: inserted.length,
+    alreadyGenerated: false,
+    qualified: top10.map((t, i) => ({ rank: i + 1, ...t })),
+    eliminated: ranked.slice(10).map((t, i) => ({ rank: 11 + i, ...t })),
+    matches: inserted,
+  });
+});
 router.get("/admin/tournaments/:id/participants", requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   const rows = await db
@@ -2932,6 +3035,166 @@ router.post("/admin/donations/:id/reject", async (req, res) => {
 
   if (!updated) return res.status(404).json({ error: "Donation not found (or already approved)" });
   return res.json({ ok: true });
+});
+
+// ── GET /admin/wg-coins-logs — every WG Coins purchase (top-up) and spend ─────
+router.get("/admin/wg-coins-logs", requireAdmin, async (req, res) => {
+  const type = typeof req.query.type === "string" ? req.query.type : "all";
+
+  const topUps = await db
+    .select({
+      id: coinTransactionsTable.id,
+      playerId: coinTransactionsTable.playerId,
+      username: playersTable.username,
+      displayName: playersTable.displayName,
+      kind: sql<string>`'top_up'`,
+      item: coinTransactionsTable.packageId,
+      coins: coinTransactionsTable.coins,
+      priceUsd: coinTransactionsTable.priceUsd,
+      stripeSessionId: coinTransactionsTable.stripeSessionId,
+      createdAt: coinTransactionsTable.createdAt,
+    })
+    .from(coinTransactionsTable)
+    .innerJoin(playersTable, eq(playersTable.id, coinTransactionsTable.playerId));
+
+  const spends = await db
+    .select({
+      id: coinSpendsTable.id,
+      playerId: coinSpendsTable.playerId,
+      username: playersTable.username,
+      displayName: playersTable.displayName,
+      kind: sql<string>`'spend'`,
+      item: coinSpendsTable.item,
+      coins: coinSpendsTable.coins,
+      priceUsd: sql<number>`null`,
+      stripeSessionId: sql<string>`null`,
+      createdAt: coinSpendsTable.createdAt,
+    })
+    .from(coinSpendsTable)
+    .innerJoin(playersTable, eq(playersTable.id, coinSpendsTable.playerId));
+
+  const combined = [...topUps, ...spends]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 500)
+    .map((r) => ({
+      id: r.id,
+      playerId: r.playerId,
+      username: r.username,
+      displayName: r.displayName,
+      kind: r.kind,
+      item: r.item,
+      coins: r.coins,
+      priceUsd: r.priceUsd,
+      stripeSessionId: r.stripeSessionId,
+      createdAt: r.createdAt?.toISOString() ?? null,
+    }));
+
+  return res.json({ logs: combined });
+});
+
+// Aliased teams references for leave/join logs (same table joined twice).
+const aliasedTeamsTable = aliasedTable(teamsTable, "from_team");
+const aliasedTeamsTable2 = aliasedTable(teamsTable, "to_team");
+
+// ── GET /admin/clan-creation-logs — every clan that was created ────────────────
+router.get("/admin/clan-creation-logs", requireAdmin, async (_req, res) => {
+  const rows = await db
+    .select({
+      id: teamsTable.id,
+      name: teamsTable.name,
+      tag: teamsTable.tag,
+      division: teamsTable.division,
+      presidentId: teamsTable.presidentId,
+      presidentName: playersTable.displayName,
+      presidentUsername: playersTable.username,
+      createdAt: teamsTable.createdAt,
+    })
+    .from(teamsTable)
+    .leftJoin(playersTable, eq(playersTable.id, teamsTable.presidentId))
+    .orderBy(desc(teamsTable.createdAt))
+    .limit(500);
+
+  return res.json({
+    logs: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      tag: r.tag,
+      division: r.division,
+      presidentId: r.presidentId,
+      presidentName: r.presidentName ?? r.presidentUsername ?? "Unknown",
+      createdAt: r.createdAt?.toISOString() ?? null,
+    })),
+  });
+});
+
+// ── GET /admin/clan-leave-logs — every player who left or was removed from a clan
+router.get("/admin/clan-leave-logs", requireAdmin, async (_req, res) => {
+  const rows = await db
+    .select({
+      id: playerTransfersTable.id,
+      playerId: playerTransfersTable.playerId,
+      playerName: playersTable.displayName,
+      playerUsername: playersTable.username,
+      fromTeamId: playerTransfersTable.fromTeamId,
+      fromTeamName: aliasedTeamsTable.name,
+      transferredAt: playerTransfersTable.transferredAt,
+    })
+    .from(playerTransfersTable)
+    .innerJoin(playersTable, eq(playersTable.id, playerTransfersTable.playerId))
+    .leftJoin(
+      aliasedTeamsTable,
+      eq(aliasedTeamsTable.id, playerTransfersTable.fromTeamId),
+    )
+    .where(sql`${playerTransfersTable.toTeamId} IS NULL`)
+    .orderBy(desc(playerTransfersTable.transferredAt))
+    .limit(500);
+
+  return res.json({
+    logs: rows.map((r) => ({
+      id: r.id,
+      playerId: r.playerId,
+      playerName: r.playerName ?? r.playerUsername ?? "Unknown",
+      fromTeamId: r.fromTeamId,
+      fromTeamName: r.fromTeamName ?? "Unknown",
+      transferredAt: r.transferredAt?.toISOString() ?? null,
+      action: "left",
+    })),
+  });
+});
+
+// ── GET /admin/join-clan-logs — every player who joined a clan ──────────────────
+router.get("/admin/join-clan-logs", requireAdmin, async (_req, res) => {
+  const rows = await db
+    .select({
+      id: playerTransfersTable.id,
+      playerId: playerTransfersTable.playerId,
+      playerName: playersTable.displayName,
+      playerUsername: playersTable.username,
+      toTeamId: playerTransfersTable.toTeamId,
+      toTeamName: aliasedTeamsTable2.name,
+      transferredAt: playerTransfersTable.transferredAt,
+    })
+    .from(playerTransfersTable)
+    .innerJoin(playersTable, eq(playersTable.id, playerTransfersTable.playerId))
+    .leftJoin(
+      aliasedTeamsTable2,
+      eq(aliasedTeamsTable2.id, playerTransfersTable.toTeamId),
+    )
+    .where(sql`${playerTransfersTable.toTeamId} IS NOT NULL`)
+    .orderBy(desc(playerTransfersTable.transferredAt))
+    .limit(500);
+
+  return res.json({
+    logs: rows.map((r) => ({
+      id: r.id,
+      playerId: r.playerId,
+      playerName: r.playerName ?? r.playerUsername ?? "Unknown",
+      toTeamId: r.toTeamId,
+      toTeamName: r.toTeamName ?? "Unknown",
+      transferredAt: r.transferredAt?.toISOString() ?? null,
+      action: "joined",
+    })),
+  });
 });
 
 export default router;

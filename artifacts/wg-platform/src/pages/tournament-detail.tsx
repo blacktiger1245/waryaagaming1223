@@ -129,57 +129,36 @@ function LeagueTable({ matches, totalTeams, logoMap = {}, profileHref, logoForId
     );
   }
 
-  const promotionCutoff = Math.ceil(totalTeams * 0.25); // top 25% → Champions League green
-  const europaEnd = Math.ceil(totalTeams * 0.40);       // next 15% → Europa orange
-  const relegationStart = totalTeams - Math.floor(totalTeams * 0.15); // bottom 15% → relegation red
+  // ── Colour-coded status by position ──
+  function statusForPosition(pos: number): { label: string; bg: string; text: string; border: string } {
+    if (pos <= 2) return { label: "SEMI-FINAL", bg: "bg-emerald-500/10", text: "text-emerald-600", border: "border-emerald-500/30" };
+    if (pos <= 4) return { label: "QUARTER-FINAL", bg: "bg-blue-500/10", text: "text-blue-600", border: "border-blue-500/30" };
+    if (pos <= 8) return { label: "PLAY-OFF", bg: "bg-orange-500/10", text: "text-orange-600", border: "border-orange-500/30" };
+    return { label: "ELIMINATED", bg: "bg-red-500/10", text: "text-red-600", border: "border-red-500/30" };
+  }
 
   return (
     <div className="rounded-xl border border-border overflow-hidden">
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-muted/40 border-b border-border">
-            <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground w-8">#</th>
-            <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Club</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">MP</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">W</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">D</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">L</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">GF</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">GA</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">GD</th>
-            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground font-black text-foreground">Pts</th>
+            <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground w-8">POS</th>
+            <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">TEAM</th>
+            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">PTS</th>
+            <th className="px-3 py-3 text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">STATUS</th>
           </tr>
         </thead>
         <tbody>
           {standings.map((s, i) => {
             const pos = i + 1;
-            let stripe = "";
-            let indicator = "";
-            if (pos <= promotionCutoff) {
-              stripe = "border-l-2 border-l-emerald-500";
-              indicator = "bg-emerald-500";
-            } else if (pos <= europaEnd) {
-              stripe = "border-l-2 border-l-orange-500";
-              indicator = "bg-orange-500";
-            } else if (pos >= relegationStart) {
-              stripe = "border-l-2 border-l-red-500";
-              indicator = "bg-red-500";
-            } else {
-              stripe = "border-l-2 border-l-transparent";
-            }
-
+            const st = statusForPosition(pos);
             return (
               <tr
                 key={s.id}
-                className={`border-b border-border last:border-0 transition-colors hover:bg-muted/20 ${i % 2 === 0 ? "bg-card" : ""} ${stripe}`}
+                className={`border-b border-border last:border-0 transition-colors hover:bg-muted/20 ${i % 2 === 0 ? "bg-card" : ""} ${st.bg} ${st.border}`}
               >
                 <td className="px-4 py-3 text-center">
-                  <div className="flex items-center gap-2">
-                    {indicator && (
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${indicator}`} />
-                    )}
-                    <span className="text-muted-foreground font-mono text-xs w-4 text-right">{pos}</span>
-                  </div>
+                  <span className="text-muted-foreground font-mono text-xs w-4 text-right font-bold">{pos}</span>
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-2.5">
@@ -202,27 +181,44 @@ function LeagueTable({ matches, totalTeams, logoMap = {}, profileHref, logoForId
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-3 text-center text-muted-foreground">{s.mp}</td>
-                <td className="px-3 py-3 text-center text-emerald-400 font-bold">{s.w}</td>
-                <td className="px-3 py-3 text-center text-muted-foreground">{s.d}</td>
-                <td className="px-3 py-3 text-center text-red-400">{s.l}</td>
-                <td className="px-3 py-3 text-center text-muted-foreground">{s.gf}</td>
-                <td className="px-3 py-3 text-center text-muted-foreground">{s.ga}</td>
-                <td className="px-3 py-3 text-center font-mono text-muted-foreground">
-                  {s.gd > 0 ? `+${s.gd}` : s.gd}
-                </td>
                 <td className="px-3 py-3 text-center font-black text-foreground text-base">{s.pts}</td>
+                <td className="px-3 py-3 text-center">
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${st.text} ${st.bg} border border-[1px] ${st.border}`}>
+                    {st.label}
+                  </span>
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
 
-      {/* Legend */}
-      <div className="flex flex-wrap gap-4 px-4 py-3 border-t border-border bg-muted/20 text-[10px] text-muted-foreground">
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Champions League</span>
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-orange-500" /> Europa League</span>
-        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-500" /> Relegation Zone</span>
+      {/* Colour Guide */}
+      <div className="mt-4 rounded-xl border border-border bg-muted/20 p-4">
+        <h3 className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-3">🎨 Colour Guide</h3>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span className="text-xs font-bold text-emerald-600">1st–2nd</span>
+            <span className="text-xs text-muted-foreground">– Direct Semi-final</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-blue-500" />
+            <span className="text-xs font-bold text-blue-600">3rd–4th</span>
+            <span className="text-xs text-muted-foreground">– Direct Quarter-final</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-orange-500" />
+            <span className="text-xs font-bold text-orange-600">5th–8th</span>
+            <span className="text-xs text-muted-foreground">– Play-offs</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-red-500" />
+            <span className="text-xs font-bold text-red-600">9th–10th</span>
+            <span className="text-xs text-muted-foreground">– Eliminated</span>
+          </div>
+        </div>
+        <p className="mt-2 text-[10px] text-muted-foreground italic">PTS = Points • Standings shown after completed Stage 1 matches</p>
       </div>
     </div>
   );

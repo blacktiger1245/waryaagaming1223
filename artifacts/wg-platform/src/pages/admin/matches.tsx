@@ -1684,6 +1684,24 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
     onError: (err: Error) => toast({ title: "Knockout generation failed", description: err.message, variant: "destructive" }),
   });
 
+  const { mutate: startSecondStage, isPending: startSecondStagePending } = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/admin/tournaments/${tournament.id}/start-second-stage`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    onSuccess: (data: { generated: number; alreadyGenerated?: boolean; message?: string; qualified?: any[]; eliminated?: any[] }) => {
+      if (data.alreadyGenerated) {
+        toast({ title: "2nd Stage already started", description: data.message ?? "The knock-out bracket already exists." });
+      } else {
+        toast({ title: "2nd Stage started!", description: `${data.generated} matches created from the league table. Top clans auto-seeded into Play-offs → Quarter-finals → Semi-finals → Grand Final.` });
+      }
+      setStageTab("knockout");
+      qc.invalidateQueries({ queryKey: ["admin-tournament-matches", tournament.id] });
+    },
+    onError: (err: Error) => toast({ title: "Start 2nd Stage failed", description: err.message, variant: "destructive" }),
+  });
+
   // Seed exactly the number of players the admin chose when creating the
   // tournament (fills the remaining slots up to maxParticipants).
   const remainingSlots = Math.max(0, (tournament.maxParticipants ?? 0) - tournament.currentParticipants);
@@ -2307,6 +2325,24 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
                   >
                     <Plus className="w-4 h-4" /> Add Knock-out Match
                   </Button>
+                  <Button
+                    size="sm"
+                    className="mt-2 gap-2 border-emerald-500/40 text-emerald-500 font-black"
+                    variant="outline"
+                    disabled={startSecondStagePending}
+                    onClick={() => startSecondStage({})}
+                  >
+                    {startSecondStagePending ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /> Starting…</>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" /> Start 2nd Stage from Table
+                      </>
+                    )}
+                  </Button>
+                  <p className="text-[10px] text-muted-foreground mt-2">
+                    Auto-seeds top 4 → QFs, 5th–8th → Play-offs, 9th–10th → Eliminated.
+                  </p>
                 </div>
               ) : (
                 /* Knock-out bracket — one column per round. Every tie is added

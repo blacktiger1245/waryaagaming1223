@@ -28,6 +28,8 @@ import {
   HeartHandshake,
   Menu,
   X,
+  LogIn,
+  CreditCard,
 } from "lucide-react";
 import { useAdminAuth } from "@/hooks/use-admin-auth";
 import { Button } from "@/components/ui/button";
@@ -49,6 +51,10 @@ const baseNavItems = [
   { href: "/admin/support", label: "Support", icon: LifeBuoy },
   { href: "/admin/support/history", label: "Support History", icon: History },
   { href: "/admin/registration-logs", label: "Registration Logs", icon: ClipboardList },
+  { href: "/admin/wg-coins-logs", label: "WG Coins Logs", icon: CreditCard },
+  { href: "/admin/clan-creation-logs", label: "Clan Creation Logs", icon: Shield },
+  { href: "/admin/clan-leave-logs", label: "Clan Leave Logs", icon: LogOut },
+  { href: "/admin/join-clan-logs", label: "Join Clan Logs", icon: LogIn },
 ];
 
 // Extra nav items shown only to the owner.

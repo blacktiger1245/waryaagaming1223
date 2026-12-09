@@ -66,6 +66,10 @@ import AdminSeasonsPage from "@/pages/admin/seasons";
 import ManageAdminsPage from "@/pages/admin/manage-admins";
 import AdminAnnouncementsPage from "@/pages/admin/announcements";
 import AdminRegistrationLogsPage from "@/pages/admin/registration-logs";
+import AdminWgCoinsLogsPage from "@/pages/admin/wg-coins-logs";
+import AdminClanCreationLogsPage from "@/pages/admin/clan-creation-logs";
+import AdminClanLeaveLogsPage from "@/pages/admin/clan-leave-logs";
+import AdminJoinClanLogsPage from "@/pages/admin/join-clan-logs";
 import AdminSupportPage from "@/pages/admin/support";
 import AdminSupportTicketPage from "@/pages/admin/support-ticket";
 import AdminSupportAnalyticsPage from "@/pages/admin/support-analytics";
@@ -184,6 +188,10 @@ function AdminRouter() {
         <Route path="/admin/announcements" component={AdminAnnouncementsPage} />
         <Route path="/admin/ads" component={AdminAdsPage} />
         <Route path="/admin/registration-logs" component={AdminRegistrationLogsPage} />
+        <Route path="/admin/wg-coins-logs" component={AdminWgCoinsLogsPage} />
+        <Route path="/admin/clan-creation-logs" component={AdminClanCreationLogsPage} />
+        <Route path="/admin/clan-leave-logs" component={AdminClanLeaveLogsPage} />
+        <Route path="/admin/join-clan-logs" component={AdminJoinClanLogsPage} />
         <Route path="/admin/support" component={AdminSupportPage} />
         <Route path="/admin/support/history" component={AdminSupportHistoryPage} />
         <Route path="/admin/support/analytics" component={AdminSupportAnalyticsPage} />
