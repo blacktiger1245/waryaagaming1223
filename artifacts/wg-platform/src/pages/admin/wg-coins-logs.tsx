@@ -1,6 +1,5 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, LoaderCircle, Coin, Trash2, Eye } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { RefreshCw, LoaderCircle, Coins } from "lucide-react";
 
 interface WGCoinLog {
   id: number;
@@ -39,7 +38,7 @@ export default function AdminWgCoinsLogsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black uppercase tracking-tight flex items-center gap-2.5">
-            <Coin className="w-6 h-6 text-primary" /> WG Coins Logs
+            <Coins className="w-6 h-6 text-primary" /> WG Coins Logs
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
             Every WG Coins top-up (purchase) and spend (clan role, player transfer).
@@ -67,7 +66,7 @@ export default function AdminWgCoinsLogsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-12 flex flex-col items-center gap-3 text-center">
-          <Coin className="w-10 h-10 text-muted-foreground opacity-30" />
+          <Coins className="w-10 h-10 text-muted-foreground opacity-30" />
           <p className="font-bold text-muted-foreground">No WG Coins logs yet</p>
           <p className="text-sm text-muted-foreground">
             They appear here automatically when a player buys or spends WG Coins.
