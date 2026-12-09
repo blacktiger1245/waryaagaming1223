@@ -27,7 +27,6 @@ const KIND_COLORS: Record<string, string> = {
 };
 
 export default function AdminWgCoinsLogsPage() {
-  const qc = useQueryClient();
   const { data: items = [], isLoading, isFetching, refetch } = useQuery<WGCoinLog[]>({
     queryKey: ["admin-wg-coins-logs"],
     queryFn: () => apiFetch("/api/admin/wg-coins-logs").then((r: any) => r.logs ?? []),

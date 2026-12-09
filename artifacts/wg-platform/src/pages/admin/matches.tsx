@@ -2330,7 +2330,7 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
                     className="mt-2 gap-2 border-emerald-500/40 text-emerald-500 font-black"
                     variant="outline"
                     disabled={startSecondStagePending}
-                    onClick={() => startSecondStage({})}
+                    onClick={() => startSecondStage()}
                   >
                     {startSecondStagePending ? (
                       <><Loader2 className="w-4 h-4 animate-spin" /> Starting…</>
