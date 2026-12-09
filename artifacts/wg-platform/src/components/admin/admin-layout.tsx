@@ -114,7 +114,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const navItems = isOwner ? [...baseNavItems, ...ownerNavItems] : baseNavItems;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="h-dvh overflow-hidden bg-background">
       {/* Mobile top bar (below lg) — the admin sidebar is a drawer there. */}
       <header className="lg:hidden fixed top-0 left-0 right-0 z-50 h-14 flex items-center gap-2.5 px-3 border-b border-sidebar-border bg-sidebar/95 backdrop-blur">
         <button
@@ -139,7 +139,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         </span>
       </header>
 
-      <div className="flex min-h-screen">
+      <div className="flex h-dvh">
         {/* Backdrop behind the open drawer (tap anywhere to close) */}
         {navOpen && (
           <div
@@ -152,7 +152,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         {/* w-60 and static on desktop; a slide-out drawer below lg. */}
         <aside
           className={`fixed top-0 left-0 z-[60] h-[100dvh] w-64 max-w-[85vw] flex flex-shrink-0 flex-col border-r border-sidebar-border bg-sidebar shadow-2xl transition-transform duration-300 ease-out
-            lg:static lg:z-auto lg:h-auto lg:w-60 lg:max-w-none lg:translate-x-0 lg:shadow-none
+            lg:static lg:z-auto lg:w-60 lg:max-w-none lg:translate-x-0 lg:shadow-none
             ${navOpen ? "translate-x-0" : "-translate-x-full"}`}
         >
           <div className="h-16 flex flex-shrink-0 items-center gap-2.5 px-5 border-b border-sidebar-border">
