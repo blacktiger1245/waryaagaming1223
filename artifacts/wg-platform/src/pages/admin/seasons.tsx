@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, CalendarRange, Star, Award, Medal, Search, X } from "lucide-react";
+import { Loader2, Plus, Trash2, CalendarRange, Star, Award, Medal, Search, X, Layers, Pencil, ChevronDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { BallonDorIcon, TopScorerIcon } from "@/components/award-icons";
 
@@ -30,6 +30,14 @@ interface PlayerLite {
   username: string;
   displayName?: string | null;
   avatarUrl?: string | null;
+}
+
+/** A clan season ("Clan Season 1", …) grouped under a regular season. */
+interface ClanSeason {
+  id: number;
+  seasonId: number;
+  name: string;
+  createdAt: string;
 }
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
@@ -143,6 +151,167 @@ function CreateSeasonDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ── ClanSeasonDialog — create / rename a clan season under a season ─────────────
+function ClanSeasonDialog({
+  seasonId,
+  seasonName,
+  existing,
+  open,
+  onClose,
+  onSaved,
+}: {
+  seasonId: number;
+  seasonName: string;
+  existing: ClanSeason | null;
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) setName(existing?.name ?? "");
+  }, [open, existing]);
+
+  function handleClose() {
+    setName("");
+    setSaving(false);
+    onClose();
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) {
+      toast({ title: "Clan season name is required", variant: "destructive" });
+      return;
+    }
+    setSaving(true);
+    try {
+      if (existing) {
+        await apiFetch(`/api/admin/clan-seasons/${existing.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        toast({ title: "Clan season updated!" });
+      } else {
+        await apiFetch("/api/admin/clan-seasons", {
+          method: "POST",
+          body: JSON.stringify({ seasonId, name: name.trim() }),
+        });
+        toast({ title: "Clan season created!" });
+      }
+      onSaved();
+      handleClose();
+    } catch (err) {
+      toast({
+        title: existing ? "Failed to update clan season" : "Failed to create clan season",
+        description: (err as Error).message,
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && handleClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Layers className="w-5 h-5 text-primary" />
+            {existing ? "Rename Clan Season" : `Add Clan Season — ${seasonName}`}
+          </DialogTitle>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              Clan Season Name <span className="text-destructive">*</span>
+            </label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Clan Season 1"
+              required
+              autoFocus
+            />
+            <p className="text-xs text-muted-foreground">
+              When creating a clan tournament in {seasonName}, the admin picks the season first and then sees this clan season.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={handleClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving} className="gap-2">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : existing ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {existing ? "Save Changes" : "Add Clan Season"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── ClanSeasonsPanel — the expanded clan-season list under one season row ──────
+function ClanSeasonsPanel({
+  season,
+  clanSeasons,
+  onAdd,
+  onEdit,
+  onDelete,
+  deletingId,
+}: {
+  season: Season;
+  clanSeasons: ClanSeason[];
+  onAdd: () => void;
+  onEdit: (clanSeason: ClanSeason) => void;
+  onDelete: (clanSeason: ClanSeason) => void;
+  deletingId: number | null;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+          <Layers className="w-3.5 h-3.5" /> Clan Seasons in {season.name}
+        </p>
+        <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={onAdd}>
+          <Plus className="w-3 h-3" /> Add Clan Season
+        </Button>
+      </div>
+      {clanSeasons.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No clan seasons yet. Add "Clan Season 1", "Clan Season 2"… so clan tournaments in this season can be grouped under them.
+        </p>
+      ) : (
+        <div className="divide-y divide-border rounded-lg border border-border">
+          {clanSeasons.map((cs) => (
+            <div key={cs.id} className="flex items-center gap-3 px-3 py-2">
+              <Layers className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+              <span className="flex-1 truncate text-sm font-bold">{cs.name}</span>
+              <span className="text-xs text-muted-foreground">{new Date(cs.createdAt).toLocaleDateString()}</span>
+              <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => onEdit(cs)}>
+                <Pencil className="w-3 h-3" /> Rename
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                onClick={() => onDelete(cs)}
+                disabled={deletingId === cs.id}
+              >
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -276,11 +445,33 @@ export default function AdminSeasonsPage() {
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [awardsSeason, setAwardsSeason] = useState<Season | null>(null);
+  const [expandedSeasonId, setExpandedSeasonId] = useState<number | null>(null);
+  const [clanSeasonDialog, setClanSeasonDialog] = useState<{ season: Season; existing: ClanSeason | null } | null>(null);
 
   const { data: seasons = [], isLoading } = useQuery<Season[]>({
     queryKey: ["admin", "seasons"],
     queryFn: () => apiFetch("/api/admin/seasons"),
   });
+
+  const { data: clanSeasons = [] } = useQuery<ClanSeason[]>({
+    queryKey: ["admin", "clan-seasons"],
+    queryFn: () => apiFetch("/api/admin/clan-seasons"),
+  });
+
+  const deleteClanSeasonMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/clan-seasons/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "clan-seasons"] });
+      toast({ title: "Clan season deleted" });
+    },
+    onError: (err) => toast({ title: "Failed to delete clan season", description: (err as Error).message, variant: "destructive" }),
+  });
+
+  function handleDeleteClanSeason(clanSeason: ClanSeason) {
+    if (confirm(`Delete clan season "${clanSeason.name}"? Tournaments linked to it will stay but lose this clan season.`)) {
+      deleteClanSeasonMutation.mutate(clanSeason.id);
+    }
+  }
 
   const setCurrentMutation = useMutation({
     mutationFn: ({ id, isCurrent }: { id: number; isCurrent: boolean }) =>
@@ -330,7 +521,7 @@ export default function AdminSeasonsPage() {
         <div>
           <h1 className="text-2xl font-black uppercase tracking-tight">Seasons</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage competitive seasons. Tournaments are linked to a season for seasonal rankings.
+            Manage competitive seasons and their clan seasons. Tournaments are linked to a season; clan tournaments can also pick a clan season.
           </p>
         </div>
         <Button size="sm" className="gap-2 font-bold" onClick={() => setCreateOpen(true)}>
@@ -350,6 +541,17 @@ export default function AdminSeasonsPage() {
           open={!!awardsSeason}
           onClose={() => setAwardsSeason(null)}
           onSaved={() => qc.invalidateQueries({ queryKey: ["admin", "seasons"] })}
+        />
+      )}
+
+      {clanSeasonDialog && (
+        <ClanSeasonDialog
+          seasonId={clanSeasonDialog.season.id}
+          seasonName={clanSeasonDialog.season.name}
+          existing={clanSeasonDialog.existing}
+          open={!!clanSeasonDialog}
+          onClose={() => setClanSeasonDialog(null)}
+          onSaved={() => qc.invalidateQueries({ queryKey: ["admin", "clan-seasons"] })}
         />
       )}
 
@@ -373,14 +575,19 @@ export default function AdminSeasonsPage() {
               <tr className="border-b border-border bg-muted/20">
                 <th className="px-5 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground">Season</th>
                 <th className="px-5 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground">Status</th>
+                <th className="px-5 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground">Clan Seasons</th>
                 <th className="px-5 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground">Awards</th>
                 <th className="px-5 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground">Created</th>
                 <th className="px-5 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {seasons.map((s) => (
-                <tr key={s.id} className="border-b border-border last:border-0 hover:bg-muted/10 transition-colors">
+              {seasons.map((s) => {
+                const seasonClanSeasons = clanSeasons.filter((cs) => cs.seasonId === s.id);
+                const expanded = expandedSeasonId === s.id;
+                return (
+                <Fragment key={s.id}>
+                  <tr className="border-b border-border last:border-0 hover:bg-muted/10 transition-colors">
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-2.5">
                       <CalendarRange className="w-4 h-4 text-primary flex-shrink-0" />
@@ -395,6 +602,17 @@ export default function AdminSeasonsPage() {
                     ) : (
                       <Badge variant="secondary">Past</Badge>
                     )}
+                  </td>
+                  <td className="px-5 py-4">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedSeasonId(expanded ? null : s.id)}
+                      className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold transition-colors hover:border-primary/60 hover:bg-primary/5"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-primary" />
+                      {seasonClanSeasons.length} clan season{seasonClanSeasons.length === 1 ? "" : "s"}
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+                    </button>
                   </td>
                   <td className="px-5 py-4">
                     <div className="space-y-1">
@@ -475,7 +693,23 @@ export default function AdminSeasonsPage() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                {expanded && (
+                  <tr>
+                    <td colSpan={6} className="border-t border-border bg-muted/5 px-5 py-4">
+                      <ClanSeasonsPanel
+                        season={s}
+                        clanSeasons={seasonClanSeasons}
+                        onAdd={() => setClanSeasonDialog({ season: s, existing: null })}
+                        onEdit={(clanSeason) => setClanSeasonDialog({ season: s, existing: clanSeason })}
+                        onDelete={handleDeleteClanSeason}
+                        deletingId={deleteClanSeasonMutation.isPending ? deleteClanSeasonMutation.variables ?? null : null}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

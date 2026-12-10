@@ -26,6 +26,13 @@ interface Season {
   isCurrent: boolean;
 }
 
+/** A clan season ("Clan Season 1", …) grouped under a regular season. */
+interface ClanSeason {
+  id: number;
+  seasonId: number;
+  name: string;
+}
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface TournamentRow {
   id: number;
@@ -515,6 +522,9 @@ function CreateTournamentDialog({
   const [prizePool, setPrizePool] = useState("");
   const [hostedBy, setHostedBy] = useState("");
   const [seasonId, setSeasonId] = useState<number | "">("");
+  // Clan season (optional, for clan tournaments): only the clan seasons created
+  // under the chosen season are selectable — pick the season first.
+  const [clanSeasonId, setClanSeasonId] = useState<number | "">("");
   const [stage, setStage] = useState<StageValue>("round-robin");
   const [groupCount, setGroupCount] = useState(4);
   const [qualifyCount, setQualifyCount] = useState(2);
@@ -538,6 +548,16 @@ function CreateTournamentDialog({
     enabled: open,
   });
 
+  const { data: clanSeasons = [] } = useQuery<ClanSeason[]>({
+    queryKey: ["admin", "clan-seasons"],
+    queryFn: () => apiFetch("/api/admin/clan-seasons"),
+    enabled: open,
+  });
+
+  /** The clan seasons the admin created under the chosen season. */
+  const seasonClanSeasons =
+    seasonId === "" ? [] : clanSeasons.filter((cs) => cs.seasonId === seasonId);
+
   function reset() {
     setStep(1);
     setLogoFile(null);
@@ -547,6 +567,7 @@ function CreateTournamentDialog({
     setPrizePool("");
     setHostedBy("");
     setSeasonId("");
+    setClanSeasonId("");
     setStage("round-robin");
     setGroupCount(4);
     setQualifyCount(2);
@@ -641,6 +662,7 @@ function CreateTournamentDialog({
           hostedBy: hostedBy.trim() || undefined,
           logoUrl,
           seasonId: seasonId !== "" ? seasonId : undefined,
+          clanSeasonId: clanSeasonId !== "" ? clanSeasonId : undefined,
           categoryId: categoryId ?? undefined,
           format: stage,
           groupCount: stage === "group-stage-knockout" ? groupCount : undefined,
@@ -730,13 +752,61 @@ function CreateTournamentDialog({
                     </div>
                   </div>
                 ) : (
-                  <select value={seasonId} onChange={(e) => setSeasonId(e.target.value ? Number(e.target.value) : "")} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary">
+                  <select
+                    value={seasonId}
+                    onChange={(e) => {
+                      const nextSeason = e.target.value ? Number(e.target.value) : "";
+                      setSeasonId(nextSeason);
+                      // Keep the chosen clan season only if it belongs to the
+                      // newly selected season — otherwise reset it.
+                      setClanSeasonId((current) =>
+                        current !== "" &&
+                        nextSeason !== "" &&
+                        clanSeasons.some((cs) => cs.id === current && cs.seasonId === nextSeason)
+                          ? current
+                          : "",
+                      );
+                    }}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+                  >
                     <option value="">No season (all-time only)</option>
                     {seasons.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}{s.isCurrent ? " (Current)" : ""}</option>
                     ))}
                   </select>
                 )}
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5" /> Clan Season
+                </label>
+                {seasonId === "" ? (
+                  <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+                    Select a season first — the clan seasons created under it will appear here.
+                  </div>
+                ) : (
+                  <>
+                    <select
+                      value={clanSeasonId}
+                      onChange={(e) => setClanSeasonId(e.target.value ? Number(e.target.value) : "")}
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+                    >
+                      <option value="">{seasonClanSeasons.length === 0 ? "No clan seasons created for this season" : "No clan season"}</option>
+                      {seasonClanSeasons.map((cs) => (
+                        <option key={cs.id} value={cs.id}>{cs.name}</option>
+                      ))}
+                    </select>
+                    {seasonClanSeasons.length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        This season has no clan seasons yet.{" "}
+                        <Link href="/admin/seasons" onClick={() => handleClose()} className="font-bold underline hover:text-foreground">Create one in Seasons</Link>.
+                      </p>
+                    )}
+                  </>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Optional — for clan tournaments: group this tournament under a clan season (e.g. Clan Season 1) inside the chosen season.
+                </p>
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -786,11 +856,23 @@ function CreateTournamentDialog({
           {step === 2 && (
             <div className="space-y-5">
               <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Is this a Clan Tournament?</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([false, true] as const).map((v) => (
+                    <button key={String(v)} type="button" onClick={() => setIsClanTournament(v)}
+                      className={`py-2.5 rounded-lg text-sm font-bold capitalize transition-all border ${isClanTournament === v ? "bg-primary/20 border-primary text-primary" : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground"}`}>
+                      {v ? "Yes" : "No"}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">Clan tournaments restrict registration to clan members only.</p>
+              </div>
+              <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
                   How many players will participate?
                 </label>
-                <Input type="number" min={2} max={128} value={teamCount} onChange={(e) => setTeamCount(e.target.value === "" ? "" : Number(e.target.value))} placeholder="Enter number of players (2-128)" />
+                <Input type="number" min={2} max={128} value={teamCount} onChange={(e) => setTeamCount(e.target.value === "" ? "" : Number(e.target.value))} placeholder={isClanTournament ? "Enter number of clans (10)" : "Enter number of players (2-128)"} />
                 <p className="text-xs text-muted-foreground">This determines the bracket size and group structure.</p>
               </div>
               <div className="space-y-1.5">
@@ -805,18 +887,6 @@ function CreateTournamentDialog({
           )}
           {step === 3 && (
             <div className="space-y-5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Is this a Clan Tournament?</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {([false, true] as const).map((v) => (
-                    <button key={String(v)} type="button" onClick={() => setIsClanTournament(v)}
-                      className={`py-2.5 rounded-lg text-sm font-bold capitalize transition-all border ${isClanTournament === v ? "bg-primary/20 border-primary text-primary" : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground"}`}>
-                      {v ? "Yes" : "No"}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground">Clan tournaments restrict registration to clan members only.</p>
-              </div>
               {isClanTournament && (
                 <div className="space-y-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
                   <div className="space-y-1.5">
@@ -899,6 +969,8 @@ function CreateTournamentDialog({
                   <span className="text-muted-foreground">Players:</span> <span className="font-bold text-foreground">{teamCount}</span>
                   <span className="text-muted-foreground">Stage:</span> <span className="font-bold text-foreground">{STAGE_OPTIONS.find(s => s.value === stage)?.title}</span>
                   <span className="text-muted-foreground">Status:</span> <span className="font-bold text-foreground capitalize">{status}</span>
+                  <span className="text-muted-foreground">Season:</span> <span className="font-bold text-foreground">{seasons.find((s) => s.id === seasonId)?.name ?? "—"}</span>
+                  <span className="text-muted-foreground">Clan Season:</span> <span className="font-bold text-foreground">{clanSeasons.find((cs) => cs.id === clanSeasonId)?.name ?? "—"}</span>
                   <span className="text-muted-foreground">Clan:</span> <span className="font-bold text-foreground">{isClanTournament ? "Yes" : "No"}</span>
                   <span className="text-muted-foreground">Players/Team:</span> <span className="font-bold text-foreground">{playersPerTeam !== "" ? playersPerTeam : "No limit"}</span>
                 </div>
@@ -1020,6 +1092,18 @@ export default function AdminTournamentsPage() {
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ["admin", "categories"],
     queryFn: () => apiFetch("/api/admin/categories"),
+  });
+
+  // Seasons and their clan seasons — used by the edit dialog's cascading
+  // pickers (season first, then only the clan seasons created under it) and by
+  // the Season / Clan Season columns in the tournament table.
+  const { data: seasons = [] } = useQuery<Season[]>({
+    queryKey: ["admin", "seasons"],
+    queryFn: () => apiFetch("/api/admin/seasons"),
+  });
+  const { data: clanSeasons = [] } = useQuery<ClanSeason[]>({
+    queryKey: ["admin", "clan-seasons"],
+    queryFn: () => apiFetch("/api/admin/clan-seasons"),
   });
 
   function handleSelect(mode: "single" | "categories") {
@@ -1160,6 +1244,22 @@ export default function AdminTournamentsPage() {
           },
           { name: "prizePool", label: "Prize Pool" },
           { name: "hostedBy", label: "Hosted By" },
+          {
+            name: "seasonId",
+            label: "Season",
+            render: (row) => {
+              const seasonId = row.seasonId as number | null | undefined;
+              return seasons.find((s) => s.id === seasonId)?.name ?? "—";
+            },
+          },
+          {
+            name: "clanSeasonId",
+            label: "Clan Season",
+            render: (row) => {
+              const clanSeasonId = row.clanSeasonId as number | null | undefined;
+              return clanSeasons.find((cs) => cs.id === clanSeasonId)?.name ?? "—";
+            },
+          },
           { name: "currentParticipants", label: "Players" },
         ]}
         fields={[
@@ -1170,6 +1270,41 @@ export default function AdminTournamentsPage() {
           { name: "endDate", label: "End Date" },
           { name: "prizePool", label: "Prize Pool" },
           { name: "hostedBy", label: "Hosted By" },
+          {
+            name: "seasonId",
+            label: "Season",
+            type: "select",
+            selectOptions: () => [
+              { value: "", label: "No season (all-time only)" },
+              ...seasons.map((s) => ({ value: String(s.id), label: `${s.name}${s.isCurrent ? " (Current)" : ""}` })),
+            ],
+            // Changing the season clears a clan season that no longer matches it,
+            // so "pick the season first" always holds while editing.
+            onChange: (_value, updatedForm) => {
+              const rawClanSeasonId = updatedForm.clanSeasonId;
+              if (rawClanSeasonId == null || rawClanSeasonId === "") return undefined;
+              const clanSeason = clanSeasons.find((cs) => cs.id === Number(rawClanSeasonId));
+              const nextSeasonId = Number(updatedForm.seasonId);
+              if (!nextSeasonId || clanSeason?.seasonId !== nextSeasonId) return { clanSeasonId: "" };
+              return undefined;
+            },
+          },
+          {
+            name: "clanSeasonId",
+            label: "Clan Season (pick the season first)",
+            type: "select",
+            // Only the clan seasons created under the currently selected season.
+            selectOptions: (form) => {
+              const seasonId = Number(form.seasonId);
+              if (!seasonId) return [{ value: "", label: "Select a season first" }];
+              const list = clanSeasons.filter((cs) => cs.seasonId === seasonId);
+              if (list.length === 0) return [{ value: "", label: "No clan seasons created for this season" }];
+              return [
+                { value: "", label: "No clan season" },
+                ...list.map((cs) => ({ value: String(cs.id), label: cs.name })),
+              ];
+            },
+          },
           { name: "winnerName", label: "Winner (auto from results — editable)" },
           { name: "logoUrl", label: "Tournament Image", type: "image" },
           { name: "maxParticipants", label: "Max Participants", type: "number" },

@@ -301,6 +301,20 @@ export async function ensurePlayerSocialSchema(): Promise<StartupTaskOutcome> {
 export async function ensureClanTournamentSchema(): Promise<StartupTaskOutcome> {
   const statements = [
     `ALTER TABLE "tournaments" ADD COLUMN IF NOT EXISTS "players_per_team" integer;`,
+    // Clan seasons: named sub-seasons ("Clan Season 1", …) grouped under a
+    // season that clan tournaments can be attached to (see the admin
+    // clan-seasons CRUD). The season_id FK is enforced by the API, not the DB,
+    // matching the additive/idempotent style of the tables below.
+    `CREATE TABLE IF NOT EXISTS "clan_seasons" (
+       "id" serial PRIMARY KEY,
+       "season_id" integer NOT NULL,
+       "name" text NOT NULL,
+       "created_at" timestamp NOT NULL DEFAULT now()
+     );`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "clan_seasons_season_name_unique"
+       ON "clan_seasons" ("season_id", "name");`,
+    `CREATE INDEX IF NOT EXISTS "clan_seasons_season_idx" ON "clan_seasons" ("season_id");`,
+    `ALTER TABLE "tournaments" ADD COLUMN IF NOT EXISTS "clan_season_id" integer;`,
     `CREATE TABLE IF NOT EXISTS "tournament_team_rosters" (
        "id" serial PRIMARY KEY,
        "tournament_id" integer NOT NULL,

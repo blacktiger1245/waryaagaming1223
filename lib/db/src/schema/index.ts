@@ -1,5 +1,6 @@
 export * from "./players";
 export * from "./seasons";
+export * from "./clan_seasons";
 export * from "./discord_tokens";
 export * from "./teams";
 export * from "./tournaments";

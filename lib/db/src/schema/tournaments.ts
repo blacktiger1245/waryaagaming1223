@@ -22,6 +22,12 @@ export const tournamentsTable = pgTable("tournaments", {
   hostedBy: text("hosted_by"),
   tournamentType: text("tournament_type").notNull().default("solo"),
   seasonId: integer("season_id"),
+  /**
+   * Clan season this tournament belongs to (e.g. "Clan Season 1" inside the
+   * season). Always a child of `season_id` — the API pins the season to the
+   * clan season's parent so the two can never disagree.
+   */
+  clanSeasonId: integer("clan_season_id"),
   categoryId: integer("category_id"),
   groupCount: integer("group_count").notNull().default(4),
   qualifyCount: integer("qualify_count"),

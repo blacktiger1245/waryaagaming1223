@@ -23,11 +23,24 @@ import { Plus, Pencil, Trash2, Loader2, Upload, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiUrl, storageUrl } from "@/lib/api";
 
+export type AdminSelectOption = { value: string; label: string };
+
 export type AdminField = {
   name: string;
   label: string;
-  type?: "text" | "number" | "boolean" | "textarea" | "array" | "image";
+  type?: "text" | "number" | "boolean" | "textarea" | "array" | "image" | "select";
   required?: boolean;
+  /**
+   * Select fields only: dropdown options. Receives the CURRENT form state so one
+   * select can cascade off another (e.g. the Clan Seasons of the chosen Season).
+   */
+  selectOptions?: (form: Record<string, unknown>) => AdminSelectOption[];
+  /**
+   * Select fields only: called after the value changes with the UPDATED form.
+   * Return a partial form to apply extra changes (e.g. clearing the clan season
+   * when its season no longer matches).
+   */
+  onChange?: (value: string, form: Record<string, unknown>) => Record<string, unknown> | void;
 };
 
 export type AdminColumn = {
@@ -236,6 +249,14 @@ export function AdminEntityManager({ endpoint, title, fields, columns, hideAddBu
       } else if (f.type === "image") {
         // Clearing an existing image sends null so the column really empties.
         payload[f.name] = raw === "" || raw == null ? (editing ? null : undefined) : raw;
+      } else if (f.type === "select") {
+        // Dropdowns hold reference ids: "" clears the column (null), numeric
+        // values become numbers so Drizzle stores them in integer columns.
+        if (raw === "" || raw == null) payload[f.name] = editing ? null : undefined;
+        else {
+          const n = Number(raw);
+          payload[f.name] = Number.isNaN(n) ? raw : n;
+        }
       } else {
         payload[f.name] = raw === "" ? undefined : raw;
       }
@@ -358,6 +379,28 @@ export function AdminEntityManager({ endpoint, title, fields, columns, hideAddBu
                     }}
                     onClear={() => setForm((prev) => ({ ...prev, [f.name]: "" }))}
                   />
+                ) : f.type === "select" ? (
+                  <select
+                    value={String(form[f.name] ?? "")}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setForm((prev) => {
+                        const updated = { ...prev, [f.name]: value };
+                        // Let the field cascade (e.g. clear the clan season when
+                        // its season changes) using the already-updated form.
+                        const extra = f.onChange?.(value, updated);
+                        return extra ? { ...updated, ...extra } : updated;
+                      });
+                    }}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+                    data-testid={`input-${f.name}`}
+                  >
+                    {(f.selectOptions?.(form) ?? []).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 ) : f.type === "textarea" ? (
                   <Textarea
                     value={String(form[f.name] ?? "")}

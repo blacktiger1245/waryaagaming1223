@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
   hosted_by text,
   tournament_type text DEFAULT 'solo' NOT NULL,
   season_id integer,
+  clan_season_id integer,
   created_by integer,
   category_id integer,
   group_count integer DEFAULT 4 NOT NULL,
@@ -261,6 +262,16 @@ CREATE TABLE IF NOT EXISTS seasons (
   is_current boolean DEFAULT false NOT NULL,
   created_at timestamp DEFAULT now() NOT NULL
 );
+
+-- 17b. clan_seasons (named sub-seasons under a season, e.g. "Clan Season 1")
+CREATE TABLE IF NOT EXISTS clan_seasons (
+  id serial PRIMARY KEY,
+  season_id integer NOT NULL,
+  name text NOT NULL,
+  created_at timestamp DEFAULT now() NOT NULL,
+  CONSTRAINT clan_seasons_season_name_unique UNIQUE(season_id, name)
+);
+CREATE INDEX IF NOT EXISTS clan_seasons_season_idx ON clan_seasons (season_id);
 
 -- 18. player_transfers
 CREATE TABLE IF NOT EXISTS player_transfers (

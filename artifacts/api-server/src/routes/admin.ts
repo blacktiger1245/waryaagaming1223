@@ -12,6 +12,7 @@ import {
   mediaTable,
   hallOfFameTable,
   seasonsTable,
+  clanSeasonsTable,
   tournamentAdminsTable,
   teamMemberDevicesTable,
   playerTransfersTable,
@@ -268,6 +269,27 @@ function registerEntityRoutes(path: string, table: PgTable & { id: AnyColumn }) 
       if (typeof body.createdAt === "string") body.createdAt = new Date(body.createdAt);
       if (typeof body.updatedAt === "string") body.updatedAt = new Date(body.updatedAt);
       if (body.startDate === "" || body.startDate === null) body.startDate = null;
+
+      // ── Tournament reference columns: "" (an empty select) means "clear" ────
+      if (path === "tournaments") {
+        for (const refCol of ["seasonId", "categoryId", "clanSeasonId"] as const) {
+          if (body[refCol] === "" || body[refCol] === "null") body[refCol] = null;
+          else if (body[refCol] != null) body[refCol] = Number(body[refCol]);
+        }
+        // A clan season belongs to exactly one season — picking one pins the
+        // tournament's season to it, so the two can never disagree.
+        if (body.clanSeasonId != null) {
+          const [clanSeason] = await db
+            .select()
+            .from(clanSeasonsTable)
+            .where(eq(clanSeasonsTable.id, Number(body.clanSeasonId)));
+          if (!clanSeason) {
+            res.status(400).json({ error: "The selected clan season no longer exists" });
+            return;
+          }
+          body.seasonId = clanSeason.seasonId;
+        }
+      }
 
       // ── Auto-compute winner from scores / winnerName for match updates ────
       if (path === "matches") {
@@ -594,6 +616,9 @@ router.patch("/admin/seasons/:id", requireAdmin, async (req, res) => {
 
 router.delete("/admin/seasons/:id", requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
+  // Clan seasons live under a season — remove them with it (tournaments keep
+  // their rows but lose the clan-season link, exactly like the season itself).
+  await db.delete(clanSeasonsTable).where(eq(clanSeasonsTable.seasonId, id));
   await db.delete(seasonsTable).where(eq(seasonsTable.id, id));
   return res.json({ ok: true });
 });
@@ -650,13 +675,97 @@ router.post("/admin/seasons/:id/end", requireAdmin, async (req, res) => {
   });
 });
 
+// ── Clan Seasons CRUD ─────────────────────────────────────────────────────────
+// A clan season (e.g. "Clan Season 1") is a sub-season under a regular season.
+// Clan tournaments attach to one, so the tournament form can offer the cascading
+// pick: choose the season first, then see only the clan seasons created under it.
+router.get("/admin/clan-seasons", requireAdmin, async (req, res) => {
+  const seasonIdRaw = req.query.seasonId;
+  const seasonId = seasonIdRaw != null && String(seasonIdRaw) !== "" ? Number(seasonIdRaw) : null;
+  const rows = await db
+    .select()
+    .from(clanSeasonsTable)
+    .where(seasonId != null && Number.isInteger(seasonId) ? eq(clanSeasonsTable.seasonId, seasonId) : undefined)
+    .orderBy(clanSeasonsTable.seasonId, clanSeasonsTable.id);
+  return res.json(rows);
+});
+
+router.post("/admin/clan-seasons", requireAdmin, async (req, res) => {
+  const { seasonId, name } = req.body as { seasonId?: unknown; name?: string };
+  const sid = Number(seasonId);
+  if (!Number.isInteger(sid)) return res.status(400).json({ error: "Choose the season this clan season belongs to" });
+  if (!name?.trim()) return res.status(400).json({ error: "Clan season name is required" });
+
+  const [season] = await db.select({ id: seasonsTable.id }).from(seasonsTable).where(eq(seasonsTable.id, sid));
+  if (!season) return res.status(400).json({ error: "Season not found" });
+
+  try {
+    const [clanSeason] = await db
+      .insert(clanSeasonsTable)
+      .values({ seasonId: sid, name: name.trim() })
+      .returning();
+    return res.status(201).json(clanSeason);
+  } catch (err: any) {
+    if (err?.code === "23505") {
+      return res.status(409).json({ error: "A clan season with that name already exists in this season" });
+    }
+    req.log.error({ err }, "Failed to create clan season");
+    return res.status(500).json({ error: "Failed to create clan season" });
+  }
+});
+
+router.patch("/admin/clan-seasons/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid id" });
+  const { name, seasonId } = req.body as { name?: string; seasonId?: unknown };
+
+  const updates: Record<string, unknown> = {};
+  if (name !== undefined) {
+    if (!name.trim()) return res.status(400).json({ error: "Clan season name is required" });
+    updates.name = name.trim();
+  }
+  if (seasonId !== undefined) {
+    const sid = Number(seasonId);
+    if (!Number.isInteger(sid)) return res.status(400).json({ error: "Invalid seasonId" });
+    const [season] = await db.select({ id: seasonsTable.id }).from(seasonsTable).where(eq(seasonsTable.id, sid));
+    if (!season) return res.status(400).json({ error: "Season not found" });
+    updates.seasonId = sid;
+  }
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: "Nothing to update" });
+
+  try {
+    const [clanSeason] = await db
+      .update(clanSeasonsTable)
+      .set(updates)
+      .where(eq(clanSeasonsTable.id, id))
+      .returning();
+    if (!clanSeason) return res.status(404).json({ error: "Clan season not found" });
+    return res.json(clanSeason);
+  } catch (err: any) {
+    if (err?.code === "23505") {
+      return res.status(409).json({ error: "A clan season with that name already exists in this season" });
+    }
+    req.log.error({ err }, "Failed to update clan season");
+    return res.status(500).json({ error: "Failed to update clan season" });
+  }
+});
+
+router.delete("/admin/clan-seasons/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid id" });
+  // Unlink tournaments (keep them, just clear the clan-season association).
+  await db.update(tournamentsTable).set({ clanSeasonId: null }).where(eq(tournamentsTable.clanSeasonId, id));
+  await db.delete(clanSeasonsTable).where(eq(clanSeasonsTable.id, id));
+  return res.json({ ok: true });
+});
+
 // ── POST /admin/tournaments — custom create with team auto-enroll ─────────────
 router.post("/admin/tournaments", requireAdmin, async (req, res) => {
   try {
     const {
       name, description, status, format, game, maxParticipants,
       prizePool, startDate, endDate, rules, streamUrl, logoUrl,
-      hostedBy, tournamentType = "solo", seasonId,
+      hostedBy, tournamentType = "solo", seasonId, clanSeasonId,
       categoryId, groupCount, qualifyCount, thirdPlaceMatch,
       teamCount, isClanTournament, playersPerTeam,
       registrationFeeCents, evcPlusNumber, evcPlusAccountName, evcPlusAmountText,
@@ -684,19 +793,41 @@ router.post("/admin/tournaments", requireAdmin, async (req, res) => {
         ? new Date().toISOString().slice(0, 10)
         : undefined;
 
+    // Clan season (optional): must exist and belongs to exactly one season, so
+    // it also pins the tournament's season. The picker on the form only ever
+    // lists the clan seasons of the chosen season — the API enforces the same.
+    let chosenClanSeason: typeof clanSeasonsTable.$inferSelect | undefined;
+    if (clanSeasonId != null && String(clanSeasonId) !== "") {
+      [chosenClanSeason] = await db
+        .select()
+        .from(clanSeasonsTable)
+        .where(eq(clanSeasonsTable.id, Number(clanSeasonId)));
+      if (!chosenClanSeason) {
+        return res.status(400).json({ error: "The selected clan season no longer exists" });
+      }
+    }
+
     // Default to the CURRENT season when the admin did not choose one, so a newly
     // created tournament is never invisible to the season-scoped Clan Tournament
-    // page (which defaults to the current season).
+    // page (which defaults to the current season). A chosen clan season implies
+    // its own season.
+    const explicitSeasonId = seasonId != null && String(seasonId) !== "" ? Number(seasonId) : undefined;
     const resolvedSeasonId =
-      seasonId != null && String(seasonId) !== ""
-        ? Number(seasonId)
-        : (
-            await db
-              .select({ id: seasonsTable.id })
-              .from(seasonsTable)
-              .where(eq(seasonsTable.isCurrent, true))
-              .limit(1)
-          )[0]?.id;
+      explicitSeasonId ??
+      chosenClanSeason?.seasonId ??
+      (
+        await db
+          .select({ id: seasonsTable.id })
+          .from(seasonsTable)
+          .where(eq(seasonsTable.isCurrent, true))
+          .limit(1)
+      )[0]?.id;
+
+    if (chosenClanSeason && resolvedSeasonId !== chosenClanSeason.seasonId) {
+      return res.status(400).json({
+        error: "The selected clan season belongs to a different season — pick a clan season under the chosen season",
+      });
+    }
 
     // 1. Create the tournament
     const [tournament] = await db.insert(tournamentsTable).values({
@@ -719,6 +850,7 @@ router.post("/admin/tournaments", requireAdmin, async (req, res) => {
       hostedBy: hostedBy ? String(hostedBy) : undefined,
       tournamentType: String(tournamentType),
       seasonId: resolvedSeasonId,
+      clanSeasonId: chosenClanSeason?.id,
       categoryId: categoryId ? Number(categoryId) : undefined,
       groupCount: groupCount ? Number(groupCount) : undefined,
       qualifyCount: qualifyCount ? Number(qualifyCount) : undefined,
