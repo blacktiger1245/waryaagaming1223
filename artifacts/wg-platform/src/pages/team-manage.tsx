@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
-  MessageCircle,
   Search,
   Shield,
   ShieldCheck,
@@ -23,7 +22,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getGetTeamQueryKey, useGetTeam } from "@workspace/api-client-react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiUrl, fetchRecruitCandidates, storageUrl, uploadTeamLogo, type RecruitCandidate } from "@/lib/api";
-import { AgentChatDialog } from "@/components/agent-chat";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -136,13 +134,9 @@ export default function TeamManagePage() {
 
   const [addPlayerOpen, setAddPlayerOpen] = useState(false);
   const [addSearch, setAddSearch] = useState("");
-  // Player the manager is chatting with (opened from the Add Player browser).
-  const [chatPlayer, setChatPlayer] = useState<{
-    id: number;
-    username: string;
-    displayName: string | null;
-    avatarUrl: string | null;
-  } | null>(null);
+  // Free agent picked in the Add Player browser, waiting for the contract
+  // length (1 or 2 seasons) to be chosen before he joins the clan.
+  const [directAddPlayer, setDirectAddPlayer] = useState<RecruitCandidate | null>(null);
   const [pendingCaptainId, setPendingCaptainId] = useState<number | null>(null);
   const [pendingCoachId, setPendingCoachId] = useState<number | null>(null);
   const [transferOwnershipOpen, setTransferOwnershipOpen] = useState(false);
@@ -169,12 +163,12 @@ export default function TeamManagePage() {
   const pageCount = Math.max(1, Math.ceil(members.length / pageSize));
   const visibleMembers = members.slice((page - 1) * pageSize, page * pageSize);
 
-  // EVERY player the clan could sign (its own squad excluded), searchable by name
-  // or username. A player nobody can sign for free: clicking one opens the chat,
-  // where the contract offer is sent and paid for.
+  // Players WITHOUT a clan (free agents), searchable by name or username. The
+  // manager picks one and chooses the contract length — he joins immediately and
+  // no WG Coins are involved.
   const { data: candidates = [], isLoading: candidatesLoading } = useQuery<RecruitCandidate[]>({
-    queryKey: ["recruit-candidates", id, addSearch],
-    queryFn: () => fetchRecruitCandidates(id, addSearch),
+    queryKey: ["recruit-candidates", id, addSearch, "free-agents"],
+    queryFn: () => fetchRecruitCandidates(id, addSearch, true),
     enabled: addPlayerOpen && isManager && Number.isFinite(id) && id > 0,
   });
 
@@ -207,17 +201,22 @@ export default function TeamManagePage() {
     }
   }
 
-  // Signing is a chat: the manager offers a contract, the player agrees, and the
-  // clan pays the player's Market Value in WG Coins before he joins. Opening the
-  // chat is therefore the only way to add a player.
-  function openPlayerChat(player: RecruitCandidate) {
-    setAddPlayerOpen(false);
-    setChatPlayer({
-      id: player.id,
-      username: player.username,
-      displayName: player.displayName ?? player.name,
-      avatarUrl: player.avatarUrl,
-    });
+  // Direct signing: the manager picked a clanless player and chose the contract
+  // length — the player joins the clan immediately, with no WG Coins and no chat.
+  function directAdd(seasons: 1 | 2) {
+    if (!directAddPlayer) return;
+    void mutateRoster(
+      `/api/teams/${id}/direct-add`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerId: directAddPlayer.id, seasons }),
+      },
+      () => {
+        setDirectAddPlayer(null);
+        setAddPlayerOpen(false);
+      },
+    );
   }
 
   // Invitations this clan is waiting on, so the manager can see who has been
@@ -513,50 +512,62 @@ export default function TeamManagePage() {
           <RolePicker title="Transfer ownership (new President)" members={members.filter((member) => member.id !== (team as any).presidentId)} onClose={() => setTransferOwnershipOpen(false)} onChoose={(playerId) => changePresident(playerId)} busy={busy} />
         )}
 
-        {chatPlayer && (
-          <AgentChatDialog agentPlayer={chatPlayer} onClose={() => setChatPlayer(null)} />
-        )}
-
         {addPlayerOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setAddPlayerOpen(false)}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => { setAddPlayerOpen(false); setDirectAddPlayer(null); }}>
             <div className="w-full max-w-lg rounded-2xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
-              <div className="flex items-center justify-between"><h2 className="text-lg font-black text-white">Add Player</h2><button onClick={() => setAddPlayerOpen(false)} className="text-zinc-500 hover:text-white"><X className="h-5 w-5" /></button></div>
-              <p className="mt-2 text-xs text-zinc-400">Every player is listed here. Pick one to open a chat and offer a contract — a free agent costs a flat 5M WG Coins, a contracted player costs his Market Value. He joins as soon as he agrees and the fee is paid.</p>
-              {pendingInvites.length > 0 && (
-                <div className="mt-4 rounded-xl border border-zinc-700 bg-zinc-800/50 p-3">
-                  <p className="text-[11px] font-black uppercase tracking-widest text-yellow-400">Waiting for an answer</p>
-                  <ul className="mt-2 space-y-1">
-                    {pendingInvites.map((inv) => (
-                      <li key={inv.id} className="flex items-center justify-between gap-2 text-sm text-white">
-                        <span>{inv.name}{inv.role === "coach" ? " (Coach seat)" : ""}</span>
-                        <button onClick={() => cancelInvite(inv.id)} disabled={busy} className="text-xs text-zinc-400 hover:text-red-400 disabled:opacity-50">Cancel</button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="relative mt-4"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" /><input value={addSearch} onChange={(event) => setAddSearch(event.target.value)} placeholder="Search players by name..." className="w-full rounded-xl border border-zinc-700 bg-zinc-800 py-2.5 pl-9 pr-3 text-sm text-white outline-none focus:border-yellow-400" /></div>
-              <div className="mt-4 max-h-72 space-y-1 overflow-y-auto">
-                {candidatesLoading ? <Skeleton className="h-12 rounded-xl" /> : candidates.length === 0 ? <p className="py-8 text-center text-sm text-zinc-500">No players found.</p> : candidates.map((player) => (
-                  <button key={player.id} onClick={() => openPlayerChat(player)} disabled={busy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-zinc-800 disabled:opacity-50">
-                    <PersonAvatar person={player} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold text-white">{player.displayName ?? player.username}</span>
-                      <span className="block truncate text-xs font-normal text-zinc-500">
-                        @{player.username} · {player.points} pts ·{" "}
-                        {player.teamName
-                          ? `${player.teamName}${player.theirClanRole === "president" ? " (President)" : ""}`
-                          : "Available player"}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      <span className="block text-xs font-black text-yellow-400">{player.signingFeeM}M</span>
-                      <span className="block text-[10px] font-bold uppercase text-zinc-500">WG Coins</span>
-                    </span>
-                    <MessageCircle className="h-4 w-4 shrink-0 text-yellow-400" />
+              <div className="flex items-center justify-between"><h2 className="text-lg font-black text-white">{directAddPlayer ? "Choose contract season" : "Add Player"}</h2><button onClick={() => { setAddPlayerOpen(false); setDirectAddPlayer(null); }} className="text-zinc-500 hover:text-white"><X className="h-5 w-5" /></button></div>
+
+              {directAddPlayer ? (
+                <>
+                  <p className="mt-2 text-xs text-zinc-400">
+                    <span className="font-bold text-white">{directAddPlayer.displayName ?? directAddPlayer.username}</span> will join {team?.name ?? "your clan"} immediately — no WG Coins needed. Choose how many seasons his contract runs.
+                  </p>
+                  {error && <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-bold text-red-300">{error}</div>}
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <button onClick={() => directAdd(1)} disabled={busy} className="rounded-xl border border-yellow-400/40 bg-yellow-400/10 px-4 py-5 text-center transition-colors hover:bg-yellow-400/20 disabled:opacity-50">
+                      <span className="block text-lg font-black text-yellow-400">1 Season</span>
+                      <span className="mt-1 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">He joins now</span>
+                    </button>
+                    <button onClick={() => directAdd(2)} disabled={busy} className="rounded-xl border border-teal-400/40 bg-teal-400/10 px-4 py-5 text-center transition-colors hover:bg-teal-400/20 disabled:opacity-50">
+                      <span className="block text-lg font-black text-teal-400">2 Seasons</span>
+                      <span className="mt-1 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">He joins now</span>
+                    </button>
+                  </div>
+                  <button onClick={() => { setDirectAddPlayer(null); setError(""); }} disabled={busy} className="mt-3 w-full rounded-xl border border-zinc-700 py-2 text-xs font-black uppercase tracking-wider text-zinc-400 hover:text-white disabled:opacity-50">
+                    Back to players
                   </button>
-                ))}
-              </div>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-xs text-zinc-400">These are the players who are not in any clan. Pick one, choose the contract length (1 or 2 seasons) and he joins your clan right away — free, no WG Coins.</p>
+                  {pendingInvites.length > 0 && (
+                    <div className="mt-4 rounded-xl border border-zinc-700 bg-zinc-800/50 p-3">
+                      <p className="text-[11px] font-black uppercase tracking-widest text-yellow-400">Waiting for an answer</p>
+                      <ul className="mt-2 space-y-1">
+                        {pendingInvites.map((inv) => (
+                          <li key={inv.id} className="flex items-center justify-between gap-2 text-sm text-white">
+                            <span>{inv.name}{inv.role === "coach" ? " (Coach seat)" : ""}</span>
+                            <button onClick={() => cancelInvite(inv.id)} disabled={busy} className="text-xs text-zinc-400 hover:text-red-400 disabled:opacity-50">Cancel</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div className="relative mt-4"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" /><input value={addSearch} onChange={(event) => setAddSearch(event.target.value)} placeholder="Search players by name..." className="w-full rounded-xl border border-zinc-700 bg-zinc-800 py-2.5 pl-9 pr-3 text-sm text-white outline-none focus:border-yellow-400" /></div>
+                  <div className="mt-4 max-h-72 space-y-1 overflow-y-auto">
+                    {candidatesLoading ? <Skeleton className="h-12 rounded-xl" /> : candidates.length === 0 ? <p className="py-8 text-center text-sm text-zinc-500">No clanless players found.</p> : candidates.map((player) => (
+                      <button key={player.id} onClick={() => { setDirectAddPlayer(player); setError(""); }} disabled={busy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-zinc-800 disabled:opacity-50">
+                        <PersonAvatar person={player} size="sm" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-bold text-white">{player.displayName ?? player.username}</span>
+                          <span className="block truncate text-xs font-normal text-zinc-500">@{player.username} · {player.points} pts · Available player</span>
+                        </span>
+                        <UserPlus className="h-4 w-4 shrink-0 text-yellow-400" />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

@@ -108,12 +108,18 @@ export interface RecruitCandidate {
 
 /**
  * Every player this clan could sign (its own squad excluded), searchable by name
- * or username. Signing still needs the player to accept a contract offer in the
- * chat and the clan to pay his Market Value in WG Coins.
+ * or username.
+ *
+ * With `freeAgentsOnly` the list is narrowed to players who are NOT in any clan
+ * — the direct "Add Player" flow: the manager picks one, chooses the contract
+ * length (1 or 2 seasons) and the player joins immediately, with no WG Coins.
  */
-export async function fetchRecruitCandidates(teamId: number, search = ""): Promise<RecruitCandidate[]> {
+export async function fetchRecruitCandidates(teamId: number, search = "", freeAgentsOnly = false): Promise<RecruitCandidate[]> {
   const term = search.trim();
-  const query = term ? `?search=${encodeURIComponent(term)}` : "";
+  const params = new URLSearchParams();
+  if (term) params.set("search", term);
+  if (freeAgentsOnly) params.set("freeAgents", "1");
+  const query = params.size > 0 ? `?${params.toString()}` : "";
   const res = await fetch(apiUrl(`/api/teams/${teamId}/recruit-candidates${query}`), {
     credentials: "include",
   });

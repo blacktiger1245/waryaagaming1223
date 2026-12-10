@@ -572,6 +572,85 @@ router.post("/teams/:id/players", async (req, res) => {
   return res.json(await enrichTeam(updated, req.session?.userId));
 });
 
+// ── POST /teams/:id/direct-add  (President/Coach — free direct signing) ───────
+// The "Add Player" button on the clan profile: the manager picks a player who is
+// NOT in any clan, chooses the contract length (1 or 2 seasons) and the player
+// joins the clan immediately — no WG Coins, no agent chat, no invite for the
+// player to accept. The same bookkeeping the invite-accept flow performs is
+// applied here: roster move, transfer-history row, contract signature and the
+// cleanup of the player's other pending invitations.
+router.post("/teams/:id/direct-add", async (req, res) => {
+  const me = req.session?.userId;
+  if (!me) return res.status(401).json({ error: "Login required" });
+
+  const teamId = Number(req.params.id);
+  if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
+
+  const body = (req.body ?? {}) as { playerId?: unknown; seasons?: unknown };
+  const playerId = Number(body.playerId);
+  if (!Number.isInteger(playerId) || playerId <= 0) {
+    return res.status(400).json({ error: "playerId is required" });
+  }
+  const seasons = Number(body.seasons) === 2 ? 2 : 1;
+
+  const [team] = await db.select().from(teamsTable).where(eq(teamsTable.id, teamId));
+  if (!team) return res.status(404).json({ error: "Team not found" });
+
+  const role = await resolveTeamRole(req, team);
+  if (role !== "president" && role !== "coach" && !isPlatformStaff(req))
+    return res.status(403).json({ error: "Only the President or Coach can add players" });
+
+  if (playerId === me) return res.status(400).json({ error: "You cannot add yourself" });
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      // Lock the player row so a double click (or a competing invitation accept)
+      // can never add the same player to two clans at once.
+      const locked = await tx.execute(
+        sql`SELECT id, team_id, username FROM players WHERE id = ${playerId} FOR UPDATE`,
+      );
+      const player = ((locked as unknown as { rows: { id: number; team_id: number | null; username: string }[] }).rows ?? [])[0];
+      if (!player) throw httpError(404, "Player not found");
+      if (player.team_id !== null) {
+        throw httpError(409, "That player is already in a clan — only players without a clan can be added here");
+      }
+
+      await tx.update(playersTable).set({ teamId: team.id, isFreeAgent: false }).where(eq(playersTable.id, playerId));
+      await tx.insert(playerTransfersTable).values({ playerId, fromTeamId: null, toTeamId: team.id });
+
+      // Sign the contract for the chosen length, stamped with the season it was
+      // signed in (the same rules the invitation flow uses).
+      const [currentSeason] = await tx
+        .select({ id: seasonsTable.id })
+        .from(seasonsTable)
+        .where(eq(seasonsTable.isCurrent, true))
+        .limit(1);
+      await tx
+        .update(playersTable)
+        .set({
+          contractSeasons: seasons,
+          contractSeasonsLeft: seasons,
+          contractSignedSeasonId: currentSeason?.id ?? null,
+        })
+        .where(eq(playersTable.id, playerId));
+
+      // One clan per player: every other pending invitation is now moot.
+      await tx
+        .update(teamInvitesTable)
+        .set({ status: "cancelled", respondedAt: new Date() })
+        .where(and(eq(teamInvitesTable.invitedPlayerId, playerId), eq(teamInvitesTable.status, "pending")));
+
+      return { playerId, username: player.username, seasons };
+    });
+
+    return res.json({ ok: true, joined: true, ...result });
+  } catch (err) {
+    const status = (err as { status?: number }).status ?? 500;
+    if (status === 500) console.error("[teams] direct add failed", err);
+    return res.status(status).json({ error: err instanceof Error ? err.message : "Could not add the player" });
+  }
+});
+
 // ── DELETE /teams/:id/players/:playerId (remove a player; president or coach) ─
 router.delete("/teams/:id/players/:playerId", async (req, res) => {
   if (!req.session?.userId) return res.status(401).json({ error: "Login required" });
@@ -1003,6 +1082,9 @@ router.get("/teams/:id/recruit-candidates", async (req, res) => {
 
   const rawSearch = typeof req.query.search === "string" ? req.query.search.trim() : "";
   const search = rawSearch.slice(0, 60);
+  // `freeAgents=1` narrows the browser to players who are NOT in any clan — the
+  // direct "Add Player" flow only ever signs clanless players.
+  const freeAgentsOnly = req.query.freeAgents === "1" || req.query.freeAgents === "true";
 
   const rows = await db
     .select({
@@ -1027,6 +1109,7 @@ router.get("/teams/:id/recruit-candidates", async (req, res) => {
         eq(playersTable.isActive, true),
         // Never offer a clan its own player back.
         or(sql`${playersTable.teamId} IS NULL`, sql`${playersTable.teamId} <> ${teamId}`),
+        freeAgentsOnly ? sql`${playersTable.teamId} IS NULL` : undefined,
         search
           ? or(ilike(playersTable.username, `%${search}%`), ilike(playersTable.displayName, `%${search}%`))
           : undefined,
