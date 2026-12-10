@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { Trophy, ArrowLeft, Plus, Pencil, Trash2, Loader2, Swords, Sparkles, Users, RefreshCw, CheckSquare, Square, X, Star, AlertTriangle, ClipboardList, Check } from "lucide-react";
+import { Trophy, ArrowLeft, Plus, Pencil, Trash2, Loader2, Swords, Sparkles, Users, RefreshCw, CheckSquare, Square, X, Star, AlertTriangle, ClipboardList, Check, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -1702,6 +1702,44 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
     onError: (err: Error) => toast({ title: "Start 2nd Stage failed", description: err.message, variant: "destructive" }),
   });
 
+  // ── "Start" — randomly draw the 1st Stage for a clan tournament ─────────────
+  // Every clan plays every other clan exactly once (full round-robin), one match
+  // per clan per round, pairings randomized on every click. The player-vs-player
+  // matchups are NOT created — the admin picks them by hand per fixture.
+  const { mutate: startStageOne, isPending: startStageOnePending } = useMutation({
+    mutationFn: () =>
+      apiFetch<{ generated: number; clans: number; rounds: number; matchesPerClan: number }>(
+        `/api/admin/tournaments/${tournament.id}/start-stage-one`,
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: (data) => {
+      toast({
+        title: "1st Stage started!",
+        description: `${data.generated} clan-vs-clan fixtures drawn randomly across ${data.rounds} rounds — every clan plays ${data.matchesPerClan} matches, one per round. Open each fixture to pick the player-vs-player matchups yourself.`,
+      });
+      setStageTab("group");
+      qc.invalidateQueries({ queryKey: ["admin-tournament-matches", tournament.id] });
+    },
+    onError: (err: Error) => toast({ title: "Start failed", description: err.message, variant: "destructive" }),
+  });
+
+  function confirmStartStageOne() {
+    const n = participants.length;
+    if (n < 2) {
+      alert("Seed at least 2 clans first — use \"Seed Clans\".");
+      return;
+    }
+    const rounds = n % 2 === 0 ? n - 1 : n;
+    const msg =
+      `Start the 1st Stage?\n\n` +
+      `${n} clans will be drawn RANDOMLY into a full round-robin:\n` +
+      `• Every clan plays every other clan exactly once\n` +
+      `• ${rounds} rounds — each clan plays ${n - 1} matches, one per round\n\n` +
+      `Existing 1st Stage fixtures (and their player matchups) will be replaced.\n` +
+      `The player-vs-player matchups are NOT created automatically — you choose them for every fixture afterwards.`;
+    if (confirm(msg)) startStageOne();
+  }
+
   // Seed exactly the number of players the admin chose when creating the
   // tournament (fills the remaining slots up to maxParticipants).
   const remainingSlots = Math.max(0, (tournament.maxParticipants ?? 0) - tournament.currentParticipants);
@@ -1946,10 +1984,23 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
           )}
           {/* Clan (team) tournaments are built fixture by fixture with "Add
               Match" — no auto-generated schedule. Solo tournaments keep their
-              generator buttons. */}
+              generator buttons. The "Start" button draws the 1st Stage
+              round-robin for clan tournaments (random pairings; the admin then
+              picks the player-vs-player matchups himself). */}
           {!seedsClans && (
             <Button size="sm" variant="outline" className="gap-2 font-bold" onClick={() => setGenerateOpen(true)}>
               <Sparkles className="w-4 h-4" /> Generate
+            </Button>
+          )}
+          {seedsClans && (
+            <Button
+              size="sm"
+              className="gap-2 font-bold border-0 bg-emerald-600 text-white hover:bg-emerald-500"
+              onClick={confirmStartStageOne}
+              disabled={startStageOnePending}
+            >
+              {startStageOnePending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              Start
             </Button>
           )}
           {!seedsClans && isGroupKnockout && (
@@ -2084,6 +2135,22 @@ function TournamentMatchEditor({ tournament, onBack }: { tournament: Tournament;
                     Add each 1st Stage match by hand — pick a clan vs a clan, then add the
                     player-vs-player matchups yourself from the match panel.
                   </p>
+                  <p className="text-xs mt-1">
+                    Or press <span className="font-black text-foreground">Start</span> to draw the full
+                    round-robin randomly: every clan plays every other clan once, one match per clan per
+                    round. You still pick the player-vs-player matchups yourself.
+                  </p>
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      size="sm"
+                      className="gap-2 font-bold border-0 bg-emerald-600 text-white hover:bg-emerald-500"
+                      onClick={confirmStartStageOne}
+                      disabled={startStageOnePending}
+                    >
+                      {startStageOnePending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                      Start
+                    </Button>
+                  </div>
                 </div>
 
                 {/* Enrolled clans/teams — shown BEFORE the schedule is generated. */}

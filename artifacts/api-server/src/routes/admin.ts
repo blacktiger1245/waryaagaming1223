@@ -1790,6 +1790,77 @@ router.post("/admin/tournaments/:id/generate-matches", requireAdmin, async (req,
   return res.json({ generated: inserted.length, format: fmt, matches: inserted });
 });
 
+// POST /admin/tournaments/:id/start-stage-one — the "Start" button for a clan
+// tournament's 1st Stage. Randomly draws the FULL round-robin: every clan plays
+// every other clan exactly once, one match per clan per round (10 clans →
+// 9 rounds × 5 fixtures, each clan playing 9 matches against 9 different clans;
+// an odd number of clans adds one sitting-out clan per round).
+// The player-vs-player matchups are deliberately NOT created here — the
+// administrator picks them by hand for every fixture afterwards
+// (POST /admin/matches/:id/player-games), so nothing is matched automatically.
+router.post("/admin/tournaments/:id/start-stage-one", requireAdmin, async (req, res) => {
+  const tournamentId = Number(req.params.id);
+  const [tournament] = await db.select().from(tournamentsTable).where(eq(tournamentsTable.id, tournamentId));
+  if (!tournament) return res.status(404).json({ error: "Tournament not found" });
+  if (tournament.tournamentType !== "team" && !tournament.isClanTournament) {
+    return res.status(400).json({ error: "Start is only available for clan (team) tournaments" });
+  }
+
+  // The enrolled clans: participants whose row carries a real teamId.
+  const raw = await db
+    .select({
+      participantId: tournamentParticipantsTable.id,
+      teamId: tournamentParticipantsTable.teamId,
+      teamName: teamsTable.name,
+    })
+    .from(tournamentParticipantsTable)
+    .leftJoin(teamsTable, eq(tournamentParticipantsTable.teamId, teamsTable.id))
+    .where(eq(tournamentParticipantsTable.tournamentId, tournamentId));
+
+  const clans: Participant[] = raw
+    .filter((r) => r.teamId != null)
+    .map((r) => ({ id: r.participantId, playerId: r.teamId ?? 0, name: r.teamName ?? `Team ${r.teamId}` }));
+
+  if (clans.length < 2) {
+    return res.status(400).json({ error: "Need at least 2 enrolled clans to start the 1st Stage — use Seed Clans first" });
+  }
+
+  // Random draw: shuffle the clans (Fisher–Yates) before the round-robin circle,
+  // so every click produces a different clan-vs-clan schedule.
+  for (let i = clans.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [clans[i], clans[j]] = [clans[j], clans[i]];
+  }
+
+  // Replace the 1st Stage fixtures only — an already-started 2nd Stage
+  // knock-out bracket is left untouched. The per-player games of the removed
+  // fixtures go with them (the admin re-picks the matchups on the new fixtures).
+  const stage1Rows = await db
+    .select({ id: matchesTable.id })
+    .from(matchesTable)
+    .where(and(eq(matchesTable.tournamentId, tournamentId), eq(matchesTable.stage, 1)));
+  const stage1Ids = stage1Rows.map((r) => r.id);
+  if (stage1Ids.length > 0) {
+    await db.delete(matchPlayerGamesTable).where(inArray(matchPlayerGamesTable.matchId, stage1Ids));
+    await db.delete(matchesTable).where(inArray(matchesTable.id, stage1Ids));
+  }
+
+  // Full round-robin across rounds: one match per clan per round, every clan
+  // meets every other clan exactly once.
+  const rows = generateRoundRobin(clans, tournamentId).map((row) => ({ ...row, stage: 1 as const }));
+
+  const inserted = await db.insert(matchesTable).values(rows).returning();
+
+  const clanCount = clans.length;
+  return res.json({
+    generated: inserted.length,
+    clans: clanCount,
+    rounds: clanCount % 2 === 0 ? clanCount - 1 : clanCount,
+    matchesPerClan: clanCount - 1,
+    matches: inserted,
+  });
+});
+
 // POST /admin/tournaments/:id/generate-knockout
 // Builds the knockout bracket from final round-robin standings (round-robin-knockout).
 router.post("/admin/tournaments/:id/generate-knockout", requireAdmin, async (req, res) => {
