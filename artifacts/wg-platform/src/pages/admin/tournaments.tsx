@@ -870,7 +870,7 @@ function CreateTournamentDialog({
               <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
-                  How many players will participate?
+                  {isClanTournament ? "How many clans will participate?" : "How many players will participate?"}
                 </label>
                 <Input type="number" min={2} max={128} value={teamCount} onChange={(e) => setTeamCount(e.target.value === "" ? "" : Number(e.target.value))} placeholder={isClanTournament ? "Enter number of clans (10)" : "Enter number of players (2-128)"} />
                 <p className="text-xs text-muted-foreground">This determines the bracket size and group structure.</p>
