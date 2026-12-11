@@ -156,6 +156,35 @@ router.get("/teams/mine", async (req, res) => {
   return res.json(team?.team ? await enrichTeam(team.team, userId) : null);
 });
 
+// ── GET /teams/led-by-me (clans the current player leads) ─────────────────────
+// Lightweight list used by the fixtures page: a clan fixture card shows the
+// "Select Players" button only when the logged-in player is that clan's
+// President or Coach. Returns `[]` for guests.
+router.get("/teams/led-by-me", async (req, res) => {
+  const userId = req.session?.userId;
+  if (!userId) return res.json([]);
+
+  const teams = await db
+    .select({
+      id: teamsTable.id,
+      name: teamsTable.name,
+      logoUrl: teamsTable.logoUrl,
+      presidentId: teamsTable.presidentId,
+      coachId: teamsTable.coachId,
+    })
+    .from(teamsTable)
+    .where(or(eq(teamsTable.presidentId, userId), eq(teamsTable.coachId, userId)));
+
+  return res.json(
+    teams.map((t) => ({
+      id: t.id,
+      name: t.name,
+      logoUrl: t.logoUrl,
+      role: t.presidentId === userId ? "president" : "coach",
+    })),
+  );
+});
+
 // ── GET /players/discord-registered ───────────────────────────────────────────
 // Returns all players who have logged in via Discord (have a discordId).
 router.get("/players/discord-registered", async (_req, res) => {
@@ -1518,9 +1547,13 @@ router.patch("/teams/:id/coach", async (req, res) => {
 // A clan fixture is decided by player-vs-player games, but those games are paired
 // BY THE ADMINISTRATOR BY HAND — never automatically. Before that pairing, each
 // clan's President/Coach picks which of their players will play THIS match; the
-// selection is capped by the tournament's players-per-team limit and can only
-// contain the clan's own members. The admin's pairing screen then offers exactly
-// these players, so the admin simply matches the two coaches' picks.
+// selection can contain at most 7 players (a tournament may lower that limit via
+// its players-per-team setting, but never raise it) and only the clan's own
+// members. The admin's pairing screen then offers exactly these players, so the
+// administrator simply matches the two coaches' picks.
+
+/** Hard cap on how many players a coach may select for one fixture. */
+export const DEFAULT_MATCH_LINEUP_LIMIT = 7;
 
 /** Read the rows out of a raw `db.execute` result (node-postgres returns `{ rows }`). */
 function rawRows<T>(result: unknown): T[] {
@@ -1569,13 +1602,18 @@ async function resolveLineupContext(
     return null;
   }
 
-  let limit: number | null = null;
+  // Cap the selection at 7 players. A tournament's players-per-team setting may
+  // LOWER the cap (e.g. a 5-a-side clan season) but never raises it above 7, so
+  // the coach can always select at most 7 players for a match.
+  let limit: number = DEFAULT_MATCH_LINEUP_LIMIT;
   if (match.tournamentId) {
     const [t] = await db
       .select({ playersPerTeam: tournamentsTable.playersPerTeam })
       .from(tournamentsTable)
       .where(eq(tournamentsTable.id, match.tournamentId));
-    if (t?.playersPerTeam != null && t.playersPerTeam > 0) limit = t.playersPerTeam;
+    if (t?.playersPerTeam != null && t.playersPerTeam > 0 && t.playersPerTeam < DEFAULT_MATCH_LINEUP_LIMIT) {
+      limit = t.playersPerTeam;
+    }
   }
 
   return { teamId, matchId, limit, match };

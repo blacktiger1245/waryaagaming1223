@@ -2194,10 +2194,12 @@ router.get("/admin/tournaments/:id/matches", requireAdmin, async (req, res) => {
 
 /**
  * Build the player-vs-player pairings for a clan fixture from each clan's
- * registered line-up (`tournament_team_rosters`), falling back to the whole
- * squad when a clan saved no line-up. The two line-ups are zipped index by index
- * and capped at the shorter side, so a 5-player clan facing a 3-player clan
- * produces 3 games.
+ * line-up for THIS match (per-match `match_team_rosters` — what the
+ * President/Coach picked with the fixture's "Select Players" button), falling
+ * back to the registered tournament line-up and finally the whole squad when a
+ * clan saved no line-up. The two line-ups are zipped index by index and capped
+ * at the shorter side, so a 5-player clan facing a 3-player clan produces 3
+ * games.
  *
  * This is an EXPLICIT admin action only (POST /admin/matches/:id/player-games/
  * generate). Pairings are never created automatically when a fixture is made —
@@ -2217,9 +2219,18 @@ async function buildClanPairings(
       .from(playersTable).where(eq(playersTable.teamId, awayTeamId)).orderBy(playersTable.id),
   ]);
 
-  // Prefer each clan's registered line-up — the players the President/Coach chose
-  // when registering ("player vs player"), capped by the tournament's limit.
-  // Fall back to the whole squad when a clan has no saved line-up.
+  // The coaches' per-match selection for THIS fixture comes first…
+  const matchRosterRaw = (await db.execute(
+    sql`SELECT "team_id", "player_id" FROM "match_team_rosters"
+        WHERE "match_id" = ${match.id}
+          AND "team_id" IN (${homeTeamId}, ${awayTeamId})`,
+  )) as unknown;
+  const matchRosterRows: Array<{ team_id: number; player_id: number }> = Array.isArray(matchRosterRaw)
+    ? (matchRosterRaw as Array<{ team_id: number; player_id: number }>)
+    : ((matchRosterRaw as { rows?: Array<{ team_id: number; player_id: number }> } | null)?.rows ?? []);
+
+  // …then the clan's registered tournament line-up ("player vs player" chosen
+  // when registering), and finally the whole squad when nothing was saved.
   const rosterRaw = (await db.execute(
     sql`SELECT "team_id", "player_id" FROM "tournament_team_rosters"
         WHERE "tournament_id" = ${match.tournamentId}
@@ -2230,9 +2241,14 @@ async function buildClanPairings(
     : ((rosterRaw as { rows?: Array<{ team_id: number; player_id: number }> } | null)?.rows ?? []);
 
   const pickLineup = (squad: typeof homeSquad, teamId: number) => {
-    const lineupIds = rosterRows
+    const fromMatch = matchRosterRows
       .filter((r) => Number(r.team_id) === teamId)
       .map((r) => Number(r.player_id));
+    const lineupIds = fromMatch.length > 0
+      ? fromMatch
+      : rosterRows
+          .filter((r) => Number(r.team_id) === teamId)
+          .map((r) => Number(r.player_id));
     if (lineupIds.length === 0) return squad;
     const ordered = lineupIds
       .map((id) => squad.find((p) => p.id === id))
@@ -2267,8 +2283,11 @@ router.get("/admin/matches/:id/player-games", requireAdmin, async (req, res) => 
 });
 
 // GET the two clans' selected line-ups for a fixture. Drives the MANUAL pairing
-// screen: the administrator picks each matchup from the players the two clans'
-// Presidents/Coaches chose for this match.
+// screen: the administrator picks each matchup ONLY from the players the two
+// clans' Presidents/Coaches selected for this exact match (per-match
+// `match_team_rosters`, at most 7 per clan). A side whose coach has not picked a
+// line-up yet comes back empty — no squad/roster fallback — so the admin can
+// never pair a player the coach did not select.
 router.get("/admin/matches/:id/lineups", requireAdmin, async (req, res) => {
   const matchId = Number(req.params.id);
   if (isNaN(matchId)) return res.status(400).json({ error: "Invalid id" });
@@ -2286,29 +2305,15 @@ router.get("/admin/matches/:id/lineups", requireAdmin, async (req, res) => {
   const loadSide = async (teamId: number | null) => {
     if (teamId == null) return [] as Array<{ id: number; name: string; avatarUrl: string | null }>;
 
-    // The coaches' per-match selection first, then the registered tournament
-    // roster, then the whole squad as a last resort.
-    let ids = idsFrom(
+    // ONLY the players the clan's President/Coach selected for THIS fixture.
+    // Deliberately no fallback to the registered tournament roster or the whole
+    // squad: until the coach saves a line-up, the admin sees an empty side.
+    const ids = idsFrom(
       await db.execute(
         sql`SELECT "player_id" FROM "match_team_rosters" WHERE "match_id" = ${matchId} AND "team_id" = ${teamId}`,
       ),
     );
-    if (ids.length === 0 && match.tournamentId) {
-      ids = idsFrom(
-        await db.execute(
-          sql`SELECT "player_id" FROM "tournament_team_rosters" WHERE "tournament_id" = ${match.tournamentId} AND "team_id" = ${teamId}`,
-        ),
-      );
-    }
-    if (ids.length === 0) {
-      const squad = await db
-        .select({ id: playersTable.id })
-        .from(playersTable)
-        .where(eq(playersTable.teamId, teamId))
-        .orderBy(playersTable.id);
-      ids = squad.map((s) => s.id);
-    }
-    if (ids.length === 0) return [];
+    if (ids.length === 0) return [] as Array<{ id: number; name: string; avatarUrl: string | null }>;
 
     const players = await db
       .select({
@@ -2493,30 +2498,47 @@ router.post("/admin/matches/:id/player-games", requireAdmin, async (req, res) =>
   const resolvedHomeId = await resolveId(homePlayerId, homePlayerName);
   const resolvedAwayId = await resolveId(awayPlayerId, awayPlayerName);
 
-  // A pairing may only use players from THAT side's clan — the players the clan's
-  // President/Coach picked as the line-up (per-match `match_team_rosters`, else the
-  // registered `tournament_team_rosters`), or a plain clan member when no line-up
-  // was saved. Sides that are not clans (solo/legacy matches) are left untouched.
+  // A pairing may only use players from THAT side's clan — strictly the players
+  // the clan's President/Coach picked for THIS match (per-match
+  // `match_team_rosters`). When a clan has no per-match line-up yet, the
+  // registered `tournament_team_rosters` is honoured; a plain clan member is
+  // accepted only as a last resort for legacy fixtures with no saved rosters.
+  // Sides that are not clans (solo/legacy matches) are left untouched.
+  const rosterRowsOf = (raw: unknown): Array<{ player_id: number }> =>
+    Array.isArray(raw)
+      ? (raw as Array<{ player_id: number }>)
+      : ((raw as { rows?: Array<{ player_id: number }> } | null)?.rows ?? []);
   const isClanSide = async (teamId: number | null): Promise<boolean> => {
     if (teamId == null) return false;
     const [t] = await db.select({ id: teamsTable.id }).from(teamsTable).where(eq(teamsTable.id, teamId)).limit(1);
     return Boolean(t);
   };
   const allowedInClan = async (teamId: number, playerId: number): Promise<boolean> => {
+    // 1. The coach's per-match selection — the ONLY allowed source when it exists.
+    const lineupIds = rosterRowsOf(
+      await db.execute(
+        sql`SELECT "player_id" FROM "match_team_rosters" WHERE "match_id" = ${matchId} AND "team_id" = ${teamId}`,
+      ),
+    ).map((r) => Number(r.player_id));
+    if (lineupIds.length > 0) return lineupIds.includes(playerId);
+
+    // 2. No per-match line-up saved: fall back to the registered tournament roster.
+    if (match.tournamentId != null) {
+      const rosterIds = rosterRowsOf(
+        await db.execute(
+          sql`SELECT "player_id" FROM "tournament_team_rosters" WHERE "tournament_id" = ${match.tournamentId} AND "team_id" = ${teamId}`,
+        ),
+      ).map((r) => Number(r.player_id));
+      if (rosterIds.length > 0) return rosterIds.includes(playerId);
+    }
+
+    // 3. Legacy fixtures with no saved rosters: any member of the clan.
     const [member] = await db
       .select({ id: playersTable.id })
       .from(playersTable)
       .where(and(eq(playersTable.id, playerId), eq(playersTable.teamId, teamId)))
       .limit(1);
-    if (member) return true;
-    const raw = await db.execute(
-      sql`SELECT 1 FROM "match_team_rosters" WHERE "match_id" = ${matchId} AND "team_id" = ${teamId} AND "player_id" = ${playerId}
-          UNION ALL
-          SELECT 1 FROM "tournament_team_rosters" WHERE "tournament_id" = ${match.tournamentId} AND "team_id" = ${teamId} AND "player_id" = ${playerId}
-          LIMIT 1`,
-    );
-    const rows = Array.isArray(raw) ? (raw as unknown[]) : ((raw as { rows?: unknown[] } | null)?.rows ?? []);
-    return rows.length > 0;
+    return Boolean(member);
   };
 
   if (

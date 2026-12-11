@@ -1116,6 +1116,15 @@ function PlayerGamesDialog({
           </div>
         </div>
 
+        {/* Line-up hint — the pairing dropdowns list ONLY the players each clan's
+            Coach selected for THIS match (at most 7 per clan). */}
+        {((lineups?.home ?? []).length === 0 || (lineups?.away ?? []).length === 0) && (
+          <p className="border-b border-border bg-muted/10 px-6 py-2 text-[11px] text-muted-foreground">
+            Players appear here once each clan's Coach selects their line-up for this match (max 7 per clan, via
+            "Select Players" on the fixture).
+          </p>
+        )}
+
         {/* Player games list */}
         <div className="flex-1 overflow-y-auto px-6 py-4">
           {isLoading ? (

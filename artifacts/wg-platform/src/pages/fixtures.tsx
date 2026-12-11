@@ -2,13 +2,15 @@ import { useState, useMemo, useEffect, useRef, type CSSProperties, type ReactNod
 import { toPng } from "html-to-image";
 import { saveImage, notifySaveOutcome } from "@/lib/save-image";
 import { Link } from "wouter";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   CalendarDays, Circle, Radio, Shield, Trophy, Star,
   RefreshCw, ChevronRight, LayoutList, Clock, CheckCircle2, BarChart2,
-  ChevronDown, Check, Layers, Loader2, X, MonitorPlay, Swords, Download, Crown,
+  ChevronDown, Check, Layers, Loader2, X, MonitorPlay, Swords, Download, Crown, Users,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
 import { storageUrl } from "@/lib/api";
 import { useAuth } from "@/hooks/use-auth";
 import { ResultSubmission } from "@/components/result-submission";
@@ -618,6 +620,150 @@ function PvpShareCard({ m, games, motmId, motmName, logoMap }: {
   );
 }
 
+// ── Coach line-up picker (clan fixtures) ──────────────────────────────────────
+// President/Coach of a clan playing a clan-vs-clan fixture: pick (at most 7)
+// players who will play the player-vs-player matchups of THIS fixture. The
+// administrator pairs the two clans' selections by hand in the admin dashboard.
+function MatchLineupPickerDialog({
+  m,
+  teamId,
+  onClose,
+}: {
+  m: FlatMatch;
+  teamId: number;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [sel, setSel] = useState<number[] | null>(null);
+
+  const { data, isLoading } = useQuery<{
+    limit: number | null;
+    lineup: number[];
+    squad: Array<{ id: number; name: string; username?: string; avatarUrl?: string | null }>;
+  }>({
+    queryKey: ["match-lineup", teamId, m.id],
+    queryFn: async () => {
+      const r = await fetch(`/api/teams/${teamId}/matches/${m.id}/lineup`, { credentials: "include" });
+      if (!r.ok) throw new Error("Failed to load the line-up");
+      return r.json();
+    },
+  });
+
+  const limit = data?.limit ?? 7;
+  const squad = data?.squad ?? [];
+  const selected = sel ?? data?.lineup ?? [];
+
+  function toggle(id: number) {
+    setSel((prev) => {
+      const cur = prev ?? data?.lineup ?? [];
+      return cur.includes(id)
+        ? cur.filter((x) => x !== id)
+        : cur.length >= limit
+          ? cur
+          : [...cur, id];
+    });
+  }
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const r = await fetch(`/api/teams/${teamId}/matches/${m.id}/lineup`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerIds: selected }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d as { error?: string })?.error ?? "Could not save the line-up");
+      return d;
+    },
+    onSuccess: () => {
+      toast({ title: "Line-up saved", description: "These players will play this match (player vs player)." });
+      qc.invalidateQueries({ queryKey: ["match-lineup", teamId, m.id] });
+      onClose();
+    },
+    onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md gap-0 p-0 overflow-hidden border-[#1b2a4a] bg-[#0f1628] text-zinc-100">
+        <div className="px-5 pt-5 pb-4 border-b border-[#1d2c4e]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-widest text-[#00E0FF]">
+              <Users className="w-4 h-4" /> Select Players
+            </DialogTitle>
+            <DialogDescription className="text-[11px] text-zinc-500">
+              {m.tournamentName}{m.roundName ? ` · ${m.roundName}` : ""} — {m.participant1Name ?? "TBD"} vs {m.participant2Name ?? "TBD"}
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        <div className="px-5 py-4">
+          <p className="text-[11px] text-zinc-400">
+            Pick up to <span className="font-black text-zinc-100">{limit}</span> player(s) who will play this match
+            (player vs player). The administrator pairs them against the other clan's selected players.
+          </p>
+
+          <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-[#29406e]">
+            {isLoading ? (
+              <div className="flex items-center gap-2 p-4 text-xs text-zinc-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading your squad…
+              </div>
+            ) : squad.length === 0 ? (
+              <p className="p-4 text-center text-xs text-zinc-500">No players in your squad.</p>
+            ) : (
+              squad.map((p) => {
+                const checked = selected.includes(p.id);
+                const atLimit = selected.length >= limit;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => toggle(p.id)}
+                    disabled={!checked && atLimit}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 border-b border-[#29406e]/60 last:border-0 text-left transition-colors ${
+                      checked ? "bg-[#00F0FF]/10" : "hover:bg-[#13223f]/60"
+                    } ${!checked && atLimit ? "opacity-40 cursor-not-allowed" : ""}`}
+                  >
+                    {p.avatarUrl ? (
+                      <img src={p.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#29406e]" />
+                    ) : (
+                      <div className="w-7 h-7 rounded-full bg-[#13223f] border border-[#29406e] shrink-0 flex items-center justify-center text-[10px] font-black text-zinc-400">
+                        {p.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="flex-1 text-xs font-bold truncate text-zinc-200">{p.name}</span>
+                    {checked ? (
+                      <Check className="w-4 h-4 text-[#00E0FF] shrink-0" />
+                    ) : (
+                      <span className="w-4 h-4 rounded border border-[#29406e] shrink-0" />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-[#1d2c4e] px-5 py-3">
+          <span className="text-[11px] font-bold text-zinc-400 tabular-nums">
+            {selected.length}/{limit} selected
+          </span>
+          <button
+            onClick={() => save.mutate()}
+            disabled={save.isPending || selected.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#00c8ff] to-[#0468d8] px-4 py-1.5 text-[11px] font-black uppercase tracking-wider text-white transition-all hover:from-[#00e0ff] hover:to-[#0a78e0] disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {save.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            Save Line-up
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function MatchCard({ m, logoMap, canShare, broadcasting, onStartLive, onCloseLive }: {
   m: FlatMatch;
   logoMap: Map<number, string | null>;
@@ -636,6 +782,30 @@ function MatchCard({ m, logoMap, canShare, broadcasting, onStartLive, onCloseLiv
   const [openGameId, setOpenGameId] = useState<number | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const { user, isAdmin } = useAuth();
+
+  // ── Coach line-up (clan fixtures) ──────────────────────────────────────────
+  // When the admin schedules a clan-vs-clan fixture, the President/Coach of
+  // either clan gets a "Select Players" button: they pick (at most 7) who will
+  // play the player-vs-player matchups for their clan.
+  const [lineupOpen, setLineupOpen] = useState(false);
+  const { data: ledTeams } = useQuery<Array<{ id: number; role: string }>>({
+    queryKey: ["teams-led-by-me"],
+    queryFn: async () => {
+      const r = await fetch("/api/teams/led-by-me", { credentials: "include" });
+      if (!r.ok) return [];
+      return r.json();
+    },
+    enabled: !!user && isTeamMatch && !done,
+    staleTime: 60_000,
+  });
+  // The clan of mine that plays THIS fixture (null when I lead neither side).
+  const lineupTeamId = (() => {
+    if (!ledTeams?.length) return null;
+    const ids = ledTeams.map((t) => Number(t.id));
+    if (m.participant1Id != null && ids.includes(Number(m.participant1Id))) return Number(m.participant1Id);
+    if (m.participant2Id != null && ids.includes(Number(m.participant2Id))) return Number(m.participant2Id);
+    return null;
+  })();
 
   const goLiveButton = (() => {
     if (!canShare || done) return null;
@@ -863,6 +1033,15 @@ function MatchCard({ m, logoMap, canShare, broadcasting, onStartLive, onCloseLiv
         </span>
         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
           {goLiveButton}
+          {isTeamMatch && !done && lineupTeamId != null && (
+            <button
+              onClick={() => setLineupOpen(true)}
+              data-testid="button-select-lineup"
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-[#00F0FF]/35 bg-[#00F0FF]/10 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#00E0FF] transition-colors hover:border-[#00F0FF]/60 hover:bg-[#00F0FF]/20"
+            >
+              <Users className="w-3 h-3" /> Select Players
+            </button>
+          )}
           {hasScore && (
             <button
               onClick={toggleReport}
@@ -1013,6 +1192,11 @@ function MatchCard({ m, logoMap, canShare, broadcasting, onStartLive, onCloseLiv
           userId={user?.id ?? null}
           isAdmin={isAdmin}
         />
+      )}
+
+      {/* Coach line-up picker — President/Coach of a clan playing this fixture. */}
+      {lineupOpen && lineupTeamId != null && (
+        <MatchLineupPickerDialog m={m} teamId={lineupTeamId} onClose={() => setLineupOpen(false)} />
       )}
     </div>
   );
