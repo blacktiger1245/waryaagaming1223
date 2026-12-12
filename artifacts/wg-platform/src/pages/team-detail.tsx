@@ -387,27 +387,66 @@ function MatchPlayerGamesDialog({
         {canManage && inMatch && (
           <div className="px-6 pt-4 shrink-0">
             <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5" /> Your match line-up
+              {selectedLineup.length > 0 ? (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" /> Your match line-up
+                      </p>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        {selectedLineup.length}{lineupLimit ? `/${lineupLimit}` : ""} players selected for this match
+                      </p>
+                    </div>
+                    {!match.status || match.status !== "completed" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5 text-xs font-bold h-8 shrink-0"
+                        onClick={() => { setLineupSel(null); setLineupOpen((o) => !o); }}
+                      >
+                        <UserPlus className="w-3 h-3" /> {lineupOpen ? "Close" : "Edit Line-up"}
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    {selectedLineup.map((pid) => {
+                      const p = lineupSquad.find((s) => s.id === pid);
+                      const name = p?.name ?? `Player ${pid}`;
+                      return (
+                        <span key={pid} className="flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-800/80 px-2 py-1 text-[11px] font-bold text-zinc-100">
+                          {p?.avatarUrl ? (
+                            <img src={p.avatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
+                          ) : (
+                            <span className="flex w-5 h-5 items-center justify-center rounded-full bg-zinc-700 text-[9px] font-black text-zinc-300">
+                              {name.charAt(0).toUpperCase()}
+                            </span>
+                          )}
+                          {name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-zinc-700 px-4 py-5 text-center">
+                  <UserPlus className="w-7 h-7 text-zinc-600" />
+                  <p className="text-xs font-bold text-zinc-200">No players added to your line-up yet</p>
+                  <p className="text-[11px] text-zinc-500">
+                    Pick who will play this match (player vs player)
+                    {lineupLimit ? ` — up to ${lineupLimit} players` : ""}.
                   </p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {selectedLineup.length > 0
-                      ? `${selectedLineup.length}${lineupLimit ? `/${lineupLimit}` : ""} players selected for this match`
-                      : "No players selected for this match yet"}
-                  </p>
+                  {!match.status || match.status !== "completed" ? (
+                    <Button
+                      size="sm"
+                      className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold h-8"
+                      onClick={() => { setLineupSel(null); setLineupOpen(true); }}
+                    >
+                      <UserPlus className="w-3.5 h-3.5" /> Add Your Lineup
+                    </Button>
+                  ) : null}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 text-xs font-bold h-8 shrink-0"
-                  onClick={() => { setLineupSel(null); setLineupOpen((o) => !o); }}
-                >
-                  <Users className="w-3 h-3" /> {lineupOpen ? "Close" : "Select players"}
-                </Button>
-              </div>
-
+              )}
               {lineupOpen && (
                 <div className="mt-3 space-y-3">
                   <p className="text-[11px] text-zinc-500">
@@ -599,7 +638,8 @@ export default function TeamDetailPage() {
     } finally { setDeletingId(null); }
   }
 
-  // Team fixtures (upcoming scheduled matches)
+  // Team fixtures (upcoming scheduled matches) — also used by the Round tab,
+  // which lists every round match the clan will play.
   const { data: teamFixtures = [], isLoading: fixturesLoading } = useQuery<any[]>({
     queryKey: ["team-fixtures", id],
     queryFn: async () => {
@@ -607,7 +647,7 @@ export default function TeamDetailPage() {
       if (!r.ok) return [];
       return r.json();
     },
-    enabled: activeTab === "fixtures",
+    enabled: activeTab === "fixtures" || activeTab === "round",
   });
 
   // Team match history — loaded eagerly so Info tab can use it too
@@ -1305,11 +1345,13 @@ export default function TeamDetailPage() {
                     const opponentName = isP1 ? (fixture.participant2Name ?? "TBD") : (fixture.participant1Name ?? "TBD");
                     const scheduledDate = fixture.scheduledAt ? new Date(fixture.scheduledAt) : null;
                     return (
-                      <Link key={fixture.id} href={`/matches/${fixture.id}`}>
-                        <motion.div
-                          whileHover={{ x: 3 }}
-                          className="bg-zinc-900 border border-zinc-800 hover:border-teal-500/40 rounded-2xl p-5 cursor-pointer transition-colors group"
-                        >
+                      <motion.div
+                        key={fixture.id}
+                        whileHover={{ x: 3 }}
+                        className="bg-zinc-900 border border-zinc-800 hover:border-teal-500/40 rounded-2xl p-5 cursor-pointer transition-colors group"
+                        onClick={() => setSelectedMatch(fixture)}
+                        data-testid={`fixture-card-${fixture.id}`}
+                      >
                           <div className="flex items-center justify-between gap-4">
                             <div className="flex-1 min-w-0">
                               {/* Tournament + round label */}
@@ -1350,7 +1392,6 @@ export default function TeamDetailPage() {
                             <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-teal-400 transition-colors flex-shrink-0" />
                           </div>
                         </motion.div>
-                      </Link>
                     );
                   })
                 )}
@@ -1718,13 +1759,140 @@ export default function TeamDetailPage() {
             })()}
 
             {/* ── ROUND ── */}
-            {activeTab === "round" && (
-              <div className="text-center py-24 border border-zinc-800 rounded-2xl">
-                <Trophy className="w-12 h-12 mx-auto opacity-20 mb-3" />
-                <p className="font-bold text-zinc-400">Round info coming soon</p>
-                <p className="text-xs text-zinc-600 mt-1">Round-by-round results will appear here</p>
-              </div>
-            )}
+            {activeTab === "round" && (() => {
+              // Every match of this clan — played results plus the scheduled
+              // fixtures it will still play — grouped by tournament and then by
+              // round ("Round 1", "Round 2", …). Each match opens the match
+              // dialog, where the President/Coach can add the line-up.
+              const everything: any[] = [...teamFixtures, ...teamMatches];
+              const tournamentsMap = new Map<number, {
+                name: string;
+                rounds: Map<number, { label: string; matches: any[] }>;
+              }>();
+              for (const m of everything) {
+                const tid = m.tournamentId ?? 0;
+                const tname = m.tournamentName ?? (tid ? `Tournament ${tid}` : "Matches");
+                if (!tournamentsMap.has(tid)) tournamentsMap.set(tid, { name: tname, rounds: new Map() });
+                const t = tournamentsMap.get(tid)!;
+                const rnd = m.round ?? 1;
+                const label = m.roundName?.trim() ? m.roundName.trim() : `Round ${rnd}`;
+                if (!t.rounds.has(rnd)) t.rounds.set(rnd, { label, matches: [] });
+                t.rounds.get(rnd)!.matches.push(m);
+              }
+              const tournamentRounds = Array.from(tournamentsMap.entries()).map(([tid, t]) => ({
+                id: tid,
+                name: t.name,
+                rounds: Array.from(t.rounds.entries())
+                  .sort((a, b) => a[0] - b[0])
+                  .map(([rn, r]) => ({ round: rn, label: r.label, matches: r.matches })),
+              }));
+
+              if (fixturesLoading || matchesLoading) {
+                return (
+                  <div className="space-y-3">
+                    {Array.from({ length: 2 }).map((_, i) => (
+                      <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-2xl h-40 animate-pulse" />
+                    ))}
+                  </div>
+                );
+              }
+
+              if (tournamentRounds.length === 0) {
+                return (
+                  <div className="text-center py-24 border border-zinc-800 rounded-2xl">
+                    <Trophy className="w-12 h-12 mx-auto opacity-20 mb-3" />
+                    <p className="font-bold text-zinc-400">No rounds yet</p>
+                    <p className="text-xs text-zinc-600 mt-1">Round-by-round matches will appear here once the clan joins a tournament</p>
+                  </div>
+                );
+              }
+              return (
+                <div className="space-y-6">
+                  {tournamentRounds.map((t) => (
+                    <div key={t.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+                      {/* Tournament header */}
+                      <div className="px-5 py-4 border-b border-zinc-800 flex items-center gap-3">
+                        <Trophy className="w-4 h-4 text-teal-400 flex-shrink-0" />
+                        <h3 className="text-sm font-black text-zinc-200 truncate">{t.name}</h3>
+                        <span className="ml-auto text-[10px] font-bold uppercase tracking-widest text-zinc-500 shrink-0">
+                          {t.rounds.length} {t.rounds.length === 1 ? "round" : "rounds"}
+                        </span>
+                      </div>
+
+                      {t.rounds.map((r) => (
+                        <div key={r.round}>
+                          {/* Round header — "Round 1", "Round 2", … */}
+                          <div className="px-5 py-2 bg-zinc-950/60 border-b border-zinc-800/70 flex items-center gap-2">
+                            <Swords className="w-3 h-3 text-zinc-600" />
+                            <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">{r.label}</span>
+                            <span className="h-px flex-1 bg-zinc-800" />
+                            <span className="text-[10px] text-zinc-600 tabular-nums">{r.matches.length}</span>
+                          </div>
+                          {r.matches.map((m) => {
+                            const isP1 = m.participant1Id === id;
+                            const teamScore = isP1 ? m.participant1Score : m.participant2Score;
+                            const oppScore = isP1 ? m.participant2Score : m.participant1Score;
+                            const opponentName = isP1 ? (m.participant2Name ?? "TBD") : (m.participant1Name ?? "TBD");
+                            const oppId = isP1 ? m.participant2Id : m.participant1Id;
+                            const finished = m.status === "completed";
+                            const liveNow = m.status === "live";
+                            const won = finished && (m.winnerId != null
+                              ? m.winnerId === id
+                              : teamScore != null && oppScore != null && teamScore > oppScore);
+                            const lost = finished && (m.winnerId != null
+                              ? m.winnerId !== id
+                              : teamScore != null && oppScore != null && teamScore < oppScore);
+                            const when = m.scheduledAt ? new Date(m.scheduledAt) : null;
+
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setSelectedMatch(m)}
+                                className="w-full flex items-center gap-3 px-5 py-3 border-b border-zinc-800/60 last:border-0 text-left hover:bg-zinc-800/40 transition-colors group"
+                              >
+                                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                                  <span className={`text-sm font-black truncate ${won ? "text-emerald-400" : lost ? "text-zinc-500" : "text-white"}`}>
+                                    {team.name}
+                                  </span>
+                                  {logoById.get(id) ? (
+                                    <img src={logoById.get(id)!} alt={team.name} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
+                                  ) : null}
+                                </div>
+
+                                <div className="shrink-0 text-center min-w-[64px]">
+                                  {finished || liveNow ? (
+                                    <span className="font-mono font-black text-sm tabular-nums text-white">
+                                      {teamScore ?? 0} – {oppScore ?? 0}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-black text-zinc-500">vs</span>
+                                  )}
+                                  <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-0.5">
+                                    {liveNow ? "Live" : finished ? "FT" : when ? when.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "TBD"}
+                                  </p>
+                                </div>
+
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  {logoById.get(Number(oppId)) ? (
+                                    <img src={logoById.get(Number(oppId))!} alt={opponentName} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
+                                  ) : null}
+                                  <span className={`text-sm font-black truncate ${lost ? "text-emerald-400" : won ? "text-zinc-500" : "text-teal-400"}`}>
+                                    {opponentName}
+                                  </span>
+                                </div>
+
+                                <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-teal-400 transition-colors shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             {/* ── RANKING ── */}
             {activeTab === "ranking" && (() => {

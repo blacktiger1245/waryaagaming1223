@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import {
+  ClanMatchDialog,
   ClanStandingsTable,
   ClanStatsPanel,
   ClanTournamentNav,
@@ -50,14 +51,20 @@ import { apiUrl } from "@/lib/api";
 /** Fields we consume from GET /api/tournaments/:id/matches. */
 interface TournamentMatchRow {
   id: number;
+  tournamentId?: number | null;
   tournamentName?: string | null;
   round?: number | null;
   roundName?: string | null;
   status?: string | null;
+  participant1Id?: number | null;
   participant1Name?: string | null;
   participant1Score?: number | null;
+  participant2Id?: number | null;
   participant2Name?: string | null;
   participant2Score?: number | null;
+  winnerId?: number | null;
+  manOfTheMatchId?: number | null;
+  manOfTheMatchName?: string | null;
   scheduledAt?: string | null;
   streamUrl?: string | null;
 }
@@ -69,6 +76,8 @@ interface TournamentMatchRow {
 function toFixture(row: TournamentMatchRow, fallbackTournamentName: string): FixtureMatch {
   return {
     id: row.id,
+    tournamentId: row.tournamentId ?? null,
+    tournamentType: "team",
     tournamentName: row.tournamentName ?? fallbackTournamentName,
     round: row.round ?? 1,
     roundName: row.roundName ?? null,
@@ -77,6 +86,15 @@ function toFixture(row: TournamentMatchRow, fallbackTournamentName: string): Fix
     homeScore: row.participant1Score ?? null,
     awayName: row.participant2Name?.trim() || "TBD",
     awayScore: row.participant2Score ?? null,
+    participant1Name: row.participant1Name?.trim() || null,
+    participant2Name: row.participant2Name?.trim() || null,
+    participant1Score: row.participant1Score ?? null,
+    participant2Score: row.participant2Score ?? null,
+    participant1Id: row.participant1Id ?? null,
+    participant2Id: row.participant2Id ?? null,
+    winnerId: row.winnerId ?? null,
+    manOfTheMatchId: row.manOfTheMatchId ?? null,
+    manOfTheMatchName: row.manOfTheMatchName ?? null,
     scheduledAt: row.scheduledAt ?? null,
     streamUrl: row.streamUrl ?? null,
   };
@@ -257,6 +275,8 @@ export default function ClanTournamentPage() {
   const [activeSeasonId, setActiveSeasonId] = useState<number | null>(null);
   /** `null` = the whole season is selected rather than one tournament. */
   const [activeTournamentId, setActiveTournamentId] = useState<number | null>(null);
+  /** Fixture whose match centre dialog is open. */
+  const [selectedMatch, setSelectedMatch] = useState<FixtureMatch | null>(null);
 
   const seasonsQuery = useQuery({
     queryKey: ["clan-tournament-seasons"],
@@ -608,6 +628,7 @@ export default function ClanTournamentPage() {
                 clanIndex={clanIndex}
                 isLoading={matchesQuery.isLoading}
                 title={`Fixtures — ${scopeLabel}`}
+                onSelectMatch={setSelectedMatch}
               />
             ) : activeTab === "player-stats" ? (
               <div className="space-y-4">
@@ -673,6 +694,11 @@ export default function ClanTournamentPage() {
           </div>
         </div>
       </div>
+
+      {/* Clan match centre — line-up, Go Live, Match Report & MVP, results */}
+      {selectedMatch && (
+        <ClanMatchDialog match={selectedMatch} onClose={() => setSelectedMatch(null)} />
+      )}
     </div>
   );
 }

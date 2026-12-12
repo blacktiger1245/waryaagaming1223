@@ -1554,6 +1554,15 @@ export default function FixturesPage() {
     },
   });
 
+  // Clan (team-format) tournaments have their own section: every clan fixture
+  // lives in /clan-tournament -> Fixtures (line-up, Go Live, Match Report & MVP
+  // and the result uploads). The site fixtures page shows player-vs-player
+  // (solo) tournaments only.
+  const soloTournaments = useMemo(
+    () => tournaments.filter(t => t.tournamentType !== "team"),
+    [tournaments],
+  );
+
   // ── Poll currently-live screen-share broadcasts ─────────────────────────────
   // Used by the Live Match spotlight to deep-link straight into a stream.
   const { data: liveBroadcasts = [] } = useQuery<LiveBroadcastInfo[]>({
@@ -1640,7 +1649,11 @@ export default function FixturesPage() {
 
   // ── Flatten + filter all matches ──────────────────────────────────────────
   const allMatches = useMemo<FlatMatch[]>(() => {
-    return matchQueries.flatMap(q => q.data ?? []);
+    // Clan (team-format) fixtures are shown in the Clan Tournament section —
+    // never on this page.
+    return matchQueries
+      .flatMap(q => q.data ?? [])
+      .filter(m => m.tournamentType !== "team");
   }, [matchQueries]);
 
   // ── Build participant-id → logo/avatar map ────────────────────────────────
@@ -1917,7 +1930,7 @@ export default function FixturesPage() {
                     active={tournamentFilter === "all"}
                     onClick={() => setTournamentFilter("all")}
                   />
-                  {tournaments.map(t => (
+                  {soloTournaments.map(t => (
                     <NavItem
                       key={t.id}
                       label={t.name}
@@ -1947,14 +1960,15 @@ export default function FixturesPage() {
         <div className="lg:hidden mb-4 space-y-3">
           {/* View toggle */}
           <div className="flex items-center gap-1 bg-[#101c33] border border-[#1d2c4e] rounded-xl p-1">
-            {(["matches", "table", "groups"] as const).map(view => (
+            {(["matches", "groups"] as const)
+              .map(view => (
               <button
                 key={view}
                 onClick={() => setMainView(view as any)}
                 className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors capitalize
                   ${mainView === view ? "bg-[#0488d0] text-white" : "text-zinc-400"}`}
               >
-                {view === "matches" ? "Fixtures" : view === "table" ? "Table" : "Groups"}
+                {view === "matches" ? "Fixtures" : "Groups"}
               </button>
             ))}
           </div>
@@ -1994,7 +2008,7 @@ export default function FixturesPage() {
             >
               All Tournaments
             </button>
-            {tournaments.map(t => (
+            {soloTournaments.map(t => (
               <button
                 key={t.id}
                 onClick={() => setTournamentFilter(t.id)}
@@ -2020,13 +2034,8 @@ export default function FixturesPage() {
               >
                 <LayoutList className="w-3.5 h-3.5" /> Fixtures
               </button>
-              <button
-                onClick={() => setMainView("table")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all
-                  ${mainView === "table" ? "bg-[#00c8ff] text-white shadow-[0_4px_14px_-4px_rgba(0,240,255,0.7)]" : "text-zinc-400 hover:text-zinc-200 hover:bg-[#13223f]/60"}`}
-              >
-                <BarChart2 className="w-3.5 h-3.5" /> Table
-              </button>
+              {/* Clan standings live in the Clan Tournament section (its Table
+                  tab) — the site fixtures page lists solo matches only. */}
               <button
                 onClick={() => setMainView("groups" as any)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all
