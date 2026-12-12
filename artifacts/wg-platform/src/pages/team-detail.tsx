@@ -710,16 +710,33 @@ export default function TeamDetailPage() {
     return { wins, draws, losses, played, wr, recentForm, goalsFor, goalsAgainst, goalDiff: goalsFor - goalsAgainst };
   }, [teamMatches, id]);
 
+  // Every tournament the clan takes part in: registrations/participants from
+  // GET /teams/:id/tournaments plus any tournament seen in the match list
+  // (scheduled, live or completed). Feeds the Table tab so the league table
+  // shows even before the clan has completed its first match.
+  const { data: teamTournamentRows = [] } = useQuery<any[]>({
+    queryKey: ["team-tournaments", id],
+    queryFn: async () => {
+      const r = await fetch(`/api/teams/${id}/tournaments`);
+      if (!r.ok) return [];
+      return r.json();
+    },
+    enabled: activeTab === "table" || activeTab === "round" || activeTab === "fixtures",
+  });
+
   // Derive unique tournament IDs from this team's match history
   const teamTournamentIds = useMemo(() => {
     const seen = new Map<number, string>();
-    for (const m of teamMatches) {
-      if (m.tournamentId && !seen.has(m.tournamentId)) {
-        seen.set(m.tournamentId, m.tournamentName ?? `Tournament ${m.tournamentId}`);
+    for (const t of teamTournamentRows) {
+      if (t?.id != null) seen.set(Number(t.id), t.name ?? `Tournament ${t.id}`);
+    }
+    for (const m of [...teamFixtures, ...teamMatches]) {
+      if (m.tournamentId && !seen.has(Number(m.tournamentId))) {
+        seen.set(Number(m.tournamentId), m.tournamentName ?? `Tournament ${m.tournamentId}`);
       }
     }
     return Array.from(seen.entries()).map(([tid, name]) => ({ id: tid, name }));
-  }, [teamMatches]);
+  }, [teamTournamentRows, teamFixtures, teamMatches]);
 
   // Fetch all matches for each tournament so we can build full standings
   const tournamentMatchQueries = useQueries({
@@ -1337,7 +1354,19 @@ export default function TeamDetailPage() {
                   <div className="text-center py-24 border border-zinc-800 rounded-2xl">
                     <Calendar className="w-12 h-12 mx-auto opacity-20 mb-3" />
                     <p className="font-bold text-zinc-400">No upcoming fixtures</p>
-                    <p className="text-xs text-zinc-600 mt-1">Scheduled matches will appear here once added to a tournament</p>
+                    {teamTournamentRows.length > 0 ? (
+                      <>
+                        <p className="text-xs text-zinc-600 mt-1">
+                          {team.name} takes part in {teamTournamentRows.length === 1 ? "a tournament" : `${teamTournamentRows.length} tournaments`}
+                        </p>
+                        <p className="text-xs font-bold text-teal-400 mt-2">
+                          {teamTournamentRows.map((t) => t.name ?? `Tournament ${t.id}`).join(" · ")}
+                        </p>
+                        <p className="text-xs text-zinc-600 mt-1">Fixtures appear here as soon as the matches are drawn.</p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-zinc-600 mt-1">Scheduled matches will appear here once the clan is added to a tournament</p>
+                    )}
                   </div>
                 ) : (
                   teamFixtures.map((fixture: any) => {
@@ -1360,6 +1389,11 @@ export default function TeamDetailPage() {
                                 <span className="text-xs font-bold text-zinc-500 truncate">
                                   {fixture.tournamentName ?? "Tournament"}{fixture.roundName ? ` · ${fixture.roundName}` : fixture.round ? ` · Round ${fixture.round}` : ""}
                                 </span>
+                                {fixture.status === "live" && (
+                                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 border border-red-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-red-400">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" /> Live
+                                  </span>
+                                )}
                               </div>
                               {/* Match-up */}
                               <div className="flex items-center gap-3">
@@ -1367,7 +1401,15 @@ export default function TeamDetailPage() {
                                   <img src={logoById.get(id)!} alt={team.name} className="w-7 h-7 rounded-full object-cover border border-zinc-700 shrink-0" />
                                 ) : null}
                                 <span className="text-base font-black text-white truncate">{team.name}</span>
-                                <span className="text-xs font-black text-zinc-500 flex-shrink-0">vs</span>
+                                {fixture.participant1Score != null && fixture.participant2Score != null ? (
+                                  <span className="font-mono text-sm font-black tabular-nums text-white flex-shrink-0">
+                                    {isP1 ? fixture.participant1Score : fixture.participant2Score}
+                                    <span className="text-zinc-500 mx-0.5">–</span>
+                                    {isP1 ? fixture.participant2Score : fixture.participant1Score}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-black text-zinc-500 flex-shrink-0">vs</span>
+                                )}
                                 <span className="text-base font-black text-teal-400 truncate">{opponentName}</span>
                                 {logoById.get(Number(isP1 ? fixture.participant2Id : fixture.participant1Id)) ? (
                                   <img
@@ -1654,7 +1696,7 @@ export default function TeamDetailPage() {
                   <div className="text-center py-24 border border-zinc-800 rounded-2xl">
                     <Trophy className="w-12 h-12 mx-auto opacity-20 mb-3" />
                     <p className="font-bold text-zinc-400">No tournament standings yet</p>
-                    <p className="text-xs text-zinc-600 mt-1">Standings will appear once the team plays in a tournament</p>
+                    <p className="text-xs text-zinc-600 mt-1">The league table appears once the clan is registered in a tournament</p>
                   </div>
                 );
               }
@@ -1686,7 +1728,7 @@ export default function TeamDetailPage() {
                         </div>
 
                         {standings.length === 0 ? (
-                          <p className="text-center text-sm text-zinc-500 py-8">No completed matches yet.</p>
+                          <p className="text-center text-sm text-zinc-500 py-8">The fixtures for this tournament have not been drawn yet.</p>
                         ) : (
                           <div className="overflow-x-auto">
                             <table className="w-full text-sm min-w-[520px]">

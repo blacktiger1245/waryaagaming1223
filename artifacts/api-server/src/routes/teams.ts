@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
-import { teamsTable, playersTable, newsTable, matchesTable, tournamentsTable, playerTransfersTable, clanSettingsTable, teamInvitesTable, seasonsTable } from "@workspace/db";
+import { teamsTable, playersTable, newsTable, matchesTable, tournamentsTable, playerTransfersTable, clanSettingsTable, teamInvitesTable, seasonsTable, tournamentParticipantsTable, clanRegistrationsTable } from "@workspace/db";
 import { transferSigningFeeCoins, signingFeeMillions } from "@workspace/db";
 import { eq, and, ilike, isNotNull, inArray, desc, sql, or, aliasedTable } from "drizzle-orm";
 import {
@@ -974,7 +974,10 @@ router.post("/teams/:id/news", async (req, res) => {
   });
 });
 
-// ── GET /teams/:id/fixtures (upcoming scheduled matches) ──────────────────────
+// ── GET /teams/:id/fixtures (matches the clan will play) ──────────────────────
+// Scheduled matches plus anything currently LIVE, so the clan profile's
+// Fixtures tab shows every match the clan still has to play (with the running
+// score for live ones). Completed results live in GET /teams/:id/matches.
 router.get("/teams/:id/fixtures", async (req, res) => {
   const teamId = Number(req.params.id);
   if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
@@ -990,8 +993,10 @@ router.get("/teams/:id/fixtures", async (req, res) => {
       status: matchesTable.status,
       participant1Id: matchesTable.participant1Id,
       participant1Name: matchesTable.participant1Name,
+      participant1Score: matchesTable.participant1Score,
       participant2Id: matchesTable.participant2Id,
       participant2Name: matchesTable.participant2Name,
+      participant2Score: matchesTable.participant2Score,
       scheduledAt: matchesTable.scheduledAt,
       streamUrl: matchesTable.streamUrl,
     })
@@ -999,12 +1004,74 @@ router.get("/teams/:id/fixtures", async (req, res) => {
     .leftJoin(tournamentsTable, eq(matchesTable.tournamentId, tournamentsTable.id))
     .where(
       sql`(${matchesTable.participant1Id} = ${teamId} OR ${matchesTable.participant2Id} = ${teamId})
-          AND ${matchesTable.status} = 'scheduled'
+          AND ${matchesTable.status} IN ('scheduled', 'live')
           AND ${tournamentsTable.tournamentType} = 'team'`
     )
     .orderBy(matchesTable.scheduledAt);
 
   return res.json(matches);
+});
+
+// ── GET /teams/:id/tournaments (every tournament the clan takes part in) ──────
+// Union of: tournament_participants rows (registered clans), APPROVED clan
+// registrations, and any match the clan appears in (covers legacy tournaments
+// that never wrote participant rows). Feeds the clan profile's Table tab so the
+// league table is visible even before the clan has played a single match.
+router.get("/teams/:id/tournaments", async (req, res) => {
+  const teamId = Number(req.params.id);
+  if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
+
+  const [team] = await db.select({ id: teamsTable.id }).from(teamsTable).where(eq(teamsTable.id, teamId));
+  if (!team) return res.status(404).json({ error: "Team not found" });
+
+  const participantRows = await db
+    .select({ tournamentId: tournamentParticipantsTable.tournamentId })
+    .from(tournamentParticipantsTable)
+    .where(eq(tournamentParticipantsTable.teamId, teamId));
+
+  const registrationRows = await db
+    .select({ tournamentId: clanRegistrationsTable.tournamentId })
+    .from(clanRegistrationsTable)
+    .where(
+      and(
+        eq(clanRegistrationsTable.teamId, teamId),
+        sql`${clanRegistrationsTable.status} NOT IN ('rejected', 'cancelled')`,
+      ),
+    );
+
+  const matchRows = await db
+    .select({ tournamentId: matchesTable.tournamentId })
+    .from(matchesTable)
+    .where(
+      and(
+        isNotNull(matchesTable.tournamentId),
+        or(eq(matchesTable.participant1Id, teamId), eq(matchesTable.participant2Id, teamId)),
+      ),
+    );
+
+  const ids = [
+    ...new Set(
+      [...participantRows, ...registrationRows, ...matchRows]
+        .map((r) => Number(r.tournamentId))
+        .filter((n) => Number.isInteger(n) && n > 0),
+    ),
+  ];
+  if (ids.length === 0) return res.json([]);
+
+  const rows = await db
+    .select({
+      id: tournamentsTable.id,
+      name: tournamentsTable.name,
+      status: tournamentsTable.status,
+      tournamentType: tournamentsTable.tournamentType,
+      seasonId: tournamentsTable.seasonId,
+      startDate: tournamentsTable.startDate,
+    })
+    .from(tournamentsTable)
+    .where(inArray(tournamentsTable.id, ids))
+    .orderBy(sql`COALESCE(${tournamentsTable.startDate}, '9999-12-31')`, tournamentsTable.id);
+
+  return res.json(rows);
 });
 
 // ── GET /teams/:id/matches (completed match results) ──────────────────────────
