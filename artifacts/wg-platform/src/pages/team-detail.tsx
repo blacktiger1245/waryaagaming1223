@@ -24,6 +24,7 @@ import { useUpload } from "@workspace/object-storage-web";
 import { storageUrl, fetchRecruitCandidates, type RecruitCandidate } from "@/lib/api";
 import { social, type TeamChatMessage } from "@/lib/social";
 import ClubCard from "@/components/club-card";
+import { AgentChatDialog } from "@/components/agent-chat";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell,
@@ -812,17 +813,19 @@ export default function TeamDetailPage() {
   const [mgmtLoading,      setMgmtLoading]      = useState(false);
   const [mgmtError,        setMgmtError]        = useState("");
   const [addSearch,        setAddSearch]        = useState("");
-  // Free agent picked in the Add Player panel, waiting for the contract length
-  // (1 or 2 seasons) to be chosen before he joins the clan.
-  const [directAddPlayer,  setDirectAddPlayer]  = useState<RecruitCandidate | null>(null);
 
-  // Players WITHOUT a clan (free agents), searchable by name. The coach picks
-  // one and chooses the contract length — he joins immediately, no WG Coins.
+  // Players a clan can sign with WG Coins — EVERY player (not only free agents),
+  // searchable by name. A free agent costs a flat 5M WG Coins, a player under
+  // contract costs his Market Value. Picking one opens the agent chat where the
+  // President/Coach sends the contract offer and pays the fee.
   const { data: recruitCandidates = [], isLoading: candidatesLoading } = useQuery<RecruitCandidate[]>({
-    queryKey: ["recruit-candidates", id, addSearch, "free-agents"],
-    queryFn: () => fetchRecruitCandidates(id, addSearch, true),
+    queryKey: ["recruit-candidates", id, addSearch, "all-players"],
+    queryFn: () => fetchRecruitCandidates(id, addSearch, false),
     enabled: addPlayerOpen,
   });
+
+  // The player whose agent chat is open (the old paid signing flow).
+  const [chatPlayer, setChatPlayer] = useState<RecruitCandidate | null>(null);
 
   async function kickPlayer(playerId: number) {
     setMgmtLoading(true); setMgmtError("");
@@ -833,25 +836,6 @@ export default function TeamDetailPage() {
       setKickConfirmId(null);
       qc.invalidateQueries({ queryKey: ["team", id] });
       qc.invalidateQueries({ queryKey: ["team-transfers", id] });
-    } finally { setMgmtLoading(false); }
-  }
-
-  // Direct signing: the coach picked a clanless player and chose the contract
-  // length — the player joins the clan immediately, with no WG Coins and no chat.
-  async function directAdd(seasons: 1 | 2) {
-    if (!directAddPlayer) return;
-    setMgmtLoading(true); setMgmtError("");
-    try {
-      const r = await fetch(`/api/teams/${id}/direct-add`, {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playerId: directAddPlayer.id, seasons }),
-      });
-      const d = await r.json().catch(() => null);
-      if (!r.ok) { setMgmtError(d?.error ?? "Failed to add player"); return; }
-      setDirectAddPlayer(null);
-      qc.invalidateQueries({ queryKey: ["team", id] });
-      qc.invalidateQueries({ queryKey: ["recruit-candidates"] });
     } finally { setMgmtLoading(false); }
   }
 
@@ -2062,7 +2046,10 @@ export default function TeamDetailPage() {
 
                       {addPlayerOpen && (
                         <div className="space-y-3">
-                          <p className="text-[11px] text-zinc-500">Only players without a clan are listed. Pick one, choose the contract length (1 or 2 seasons) and he joins immediately — free, no WG Coins.</p>
+                          <p className="text-[11px] text-zinc-500">
+                            Every player is listed — a free agent costs a flat 5M WG Coins, a player under contract costs his Market Value.
+                            Pick one to open his agent chat, send the contract offer (1 or 2 seasons) and pay the fee in WG Coins once he agrees.
+                          </p>
                           <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
                             <input
@@ -2075,7 +2062,7 @@ export default function TeamDetailPage() {
                           {candidatesLoading ? (
                             <p className="text-xs text-zinc-500 text-center py-4">Loading…</p>
                           ) : recruitCandidates.length === 0 ? (
-                            <p className="text-xs text-zinc-600 text-center py-4">No clanless players found</p>
+                            <p className="text-xs text-zinc-600 text-center py-4">No players found</p>
                           ) : (
                             <div className="space-y-1 max-h-64 overflow-y-auto">
                               {recruitCandidates.map((p) => (
@@ -2087,15 +2074,30 @@ export default function TeamDetailPage() {
                                   </div>
                                   <div className="flex-1 min-w-0">
                                     <p className="text-sm font-bold truncate">{p.displayName ?? p.username}</p>
-                                    <p className="text-[11px] text-zinc-500 truncate">@{p.username} · {p.points} pts · Available player</p>
+                                    <p className="text-[11px] text-zinc-500 truncate">
+                                      @{p.username} · {p.points} pts · {p.teamName ?? "Available player"}
+                                    </p>
                                   </div>
-                                  <button
-                                    onClick={() => { setDirectAddPlayer(p); setMgmtError(""); }}
-                                    disabled={mgmtLoading}
-                                    className="flex items-center gap-1 text-xs font-black text-teal-400 bg-teal-400/10 hover:bg-teal-400/20 border border-teal-400/20 px-3 py-1 rounded-lg transition-colors disabled:opacity-50"
-                                  >
-                                    <UserPlus className="w-3 h-3" /> Add
-                                  </button>
+                                  <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                                    <span
+                                      className="text-[11px] font-black text-yellow-400 bg-yellow-400/10 border border-yellow-400/20 px-2 py-0.5 rounded-lg"
+                                      title={p.isFreeAgent ? "Free-agent signing fee" : "Market Value"}
+                                    >
+                                      {p.signingFeeM}M WG Coins
+                                    </span>
+                                    {p.canBeSigned ? (
+                                      <button
+                                        onClick={() => { setChatPlayer(p); setMgmtError(""); }}
+                                        className="flex items-center gap-1 text-xs font-black text-teal-400 bg-teal-400/10 hover:bg-teal-400/20 border border-teal-400/20 px-3 py-1 rounded-lg transition-colors"
+                                      >
+                                        <UserPlus className="w-3 h-3" /> Chat
+                                      </button>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-zinc-500" title="A clan President can only be signed after he hands his own clan over">
+                                        Clan President
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -2105,32 +2107,22 @@ export default function TeamDetailPage() {
                     </div>
                   )}
 
-                  {directAddPlayer && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => { setDirectAddPlayer(null); setMgmtError(""); }}>
-                      <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-lg font-black text-white">Choose contract season</h2>
-                          <button onClick={() => { setDirectAddPlayer(null); setMgmtError(""); }} className="text-zinc-500 hover:text-white"><X className="h-5 w-5" /></button>
-                        </div>
-                        <p className="mt-2 text-xs text-zinc-400">
-                          <span className="font-bold text-white">{directAddPlayer.displayName ?? directAddPlayer.username}</span> will join {team?.name ?? "your clan"} immediately — no WG Coins needed. Choose how many seasons his contract runs.
-                        </p>
-                        {mgmtError && <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-bold text-red-300">{mgmtError}</div>}
-                        <div className="mt-4 grid grid-cols-2 gap-3">
-                          <button onClick={() => directAdd(1)} disabled={mgmtLoading} className="rounded-xl border border-yellow-400/40 bg-yellow-400/10 px-4 py-5 text-center transition-colors hover:bg-yellow-400/20 disabled:opacity-50">
-                            <span className="block text-lg font-black text-yellow-400">1 Season</span>
-                            <span className="mt-1 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">He joins now</span>
-                          </button>
-                          <button onClick={() => directAdd(2)} disabled={mgmtLoading} className="rounded-xl border border-teal-400/40 bg-teal-400/10 px-4 py-5 text-center transition-colors hover:bg-teal-400/20 disabled:opacity-50">
-                            <span className="block text-lg font-black text-teal-400">2 Seasons</span>
-                            <span className="mt-1 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">He joins now</span>
-                          </button>
-                        </div>
-                        <button onClick={() => { setDirectAddPlayer(null); setMgmtError(""); }} disabled={mgmtLoading} className="mt-3 w-full rounded-xl border border-zinc-700 py-2 text-xs font-black uppercase tracking-wider text-zinc-400 hover:text-white disabled:opacity-50">
-                          Back to players
-                        </button>
-                      </div>
-                    </div>
+                  {/* Agent chat — the paid WG Coins signing flow (offer → agree → pay). */}
+                  {chatPlayer && (
+                    <AgentChatDialog
+                      agentPlayer={{
+                        id: chatPlayer.id,
+                        username: chatPlayer.username,
+                        displayName: chatPlayer.displayName,
+                        avatarUrl: chatPlayer.avatarUrl,
+                      }}
+                      onClose={() => {
+                        setChatPlayer(null);
+                        qc.invalidateQueries({ queryKey: ["team", id] });
+                        qc.invalidateQueries({ queryKey: ["team-transfers", id] });
+                        qc.invalidateQueries({ queryKey: ["recruit-candidates"] });
+                      }}
+                    />
                   )}
 
                   {/* ── Roster management (coach actions) ─────────────────── */}

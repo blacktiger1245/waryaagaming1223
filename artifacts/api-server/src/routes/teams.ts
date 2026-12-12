@@ -601,13 +601,13 @@ router.post("/teams/:id/players", async (req, res) => {
   return res.json(await enrichTeam(updated, req.session?.userId));
 });
 
-// ── POST /teams/:id/direct-add  (President/Coach — free direct signing) ───────
-// The "Add Player" button on the clan profile: the manager picks a player who is
-// NOT in any clan, chooses the contract length (1 or 2 seasons) and the player
-// joins the clan immediately — no WG Coins, no agent chat, no invite for the
-// player to accept. The same bookkeeping the invite-accept flow performs is
-// applied here: roster move, transfer-history row, contract signature and the
-// cleanup of the player's other pending invitations.
+// ── POST /teams/:id/direct-add  (platform staff only) ─────────────────────────
+// The free direct signing is a platform-staff tool again: a President/Coach
+// signs players through the PAID agent-chat flow (WG Coins) — open "Add Player",
+// pick the player, send the contract offer and pay the fee exactly like on the
+// Transfer Market. This endpoint keeps the same bookkeeping as the invite-accept
+// flow (roster move, transfer row, contract signature, pending-invite cleanup)
+// for administrators who need to place a player by hand.
 router.post("/teams/:id/direct-add", async (req, res) => {
   const me = req.session?.userId;
   if (!me) return res.status(401).json({ error: "Login required" });
@@ -628,6 +628,15 @@ router.post("/teams/:id/direct-add", async (req, res) => {
   const role = await resolveTeamRole(req, team);
   if (role !== "president" && role !== "coach" && !isPlatformStaff(req))
     return res.status(403).json({ error: "Only the President or Coach can add players" });
+
+  // President/Coach sign players with WG Coins through the agent chat — the free
+  // path is reserved for platform staff.
+  if (!isPlatformStaff(req)) {
+    return res.status(409).json({
+      error: 'Players are signed from the chat: open "Add Player", pick the player and send the contract offer.',
+      code: "paid_transfer_required",
+    });
+  }
 
   if (playerId === me) return res.status(400).json({ error: "You cannot add yourself" });
 
