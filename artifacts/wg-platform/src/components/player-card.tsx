@@ -223,7 +223,11 @@ export default function PlayerCard({ player, overall, marketValue }: PlayerCardP
                     {player.teamName ?? "Free Agent"}
                   </div>
                   <div style={{ fontSize: 13, fontWeight: 700, color: player.teamName ? "#4ADE80" : "#94A3B8" }}>
-                    {player.teamName ? "Contract: Active" : "No club"}
+                    {player.teamName
+                      ? p.contractSeasons != null
+                        ? `Contract: Active · ${p.contractSeasons} season${p.contractSeasons === 1 ? "" : "s"}`
+                        : "Contract: Active"
+                      : "No club"}
                   </div>
                 </div>
               </div>

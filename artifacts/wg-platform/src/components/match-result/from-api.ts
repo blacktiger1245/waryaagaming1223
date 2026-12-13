@@ -23,6 +23,11 @@ export interface MatchResultApiPlayerGame {
   awayPlayerId?: number | null;
   awayPlayerName?: string | null;
   awayScore?: number | null;
+  /** Live avatar + display-name joins the endpoint returns for both players. */
+  homeAvatarUrl?: string | null;
+  homeDisplayName?: string | null;
+  awayAvatarUrl?: string | null;
+  awayDisplayName?: string | null;
 }
 
 export interface BuildMatchResultOptions {
@@ -77,16 +82,32 @@ export function buildMatchResultData(options: BuildMatchResultOptions): MatchRes
     name: string | null | undefined,
     goals: number | null | undefined,
     oppGoals: number | null | undefined,
+    avatar?: string | null,
   ): MatchResultPlayer => ({
     name: name ?? "Unknown player",
-    avatarUrl: avatarOf(id ?? null),
+    // Prefer the avatar joined onto the duel row itself (the player's real
+    // profile photo) — the id-based map only holds participant ids, which in a
+    // clan fixture are TEAM ids and would never match a duel player.
+    avatarUrl: avatar ?? avatarOf(id ?? null),
     goals: goals ?? 0,
     isWinner: (goals ?? 0) > (oppGoals ?? 0),
   });
 
   const individualScores: MatchResultDuel[] = playerGames.map((game) => ({
-    playerA: player(game.homePlayerId, game.homePlayerName, game.homeScore, game.awayScore),
-    playerB: player(game.awayPlayerId, game.awayPlayerName, game.awayScore, game.homeScore),
+    playerA: player(
+      game.homePlayerId,
+      game.homeDisplayName ?? game.homePlayerName,
+      game.homeScore,
+      game.awayScore,
+      game.homeAvatarUrl ?? null,
+    ),
+    playerB: player(
+      game.awayPlayerId,
+      game.awayDisplayName ?? game.awayPlayerName,
+      game.awayScore,
+      game.homeScore,
+      game.awayAvatarUrl ?? null,
+    ),
   }));
 
   // ── Locate the MVP ─────────────────────────────────────────────────────────
@@ -95,12 +116,12 @@ export function buildMatchResultData(options: BuildMatchResultOptions): MatchRes
     const scorers = new Map<number, { id: number; name: string; goals: number }>();
     for (const game of playerGames) {
       if (game.homePlayerId != null) {
-        const entry = scorers.get(game.homePlayerId) ?? { id: game.homePlayerId, name: game.homePlayerName ?? "", goals: 0 };
+        const entry = scorers.get(game.homePlayerId) ?? { id: game.homePlayerId, name: game.homeDisplayName ?? game.homePlayerName ?? "", goals: 0 };
         entry.goals += game.homeScore ?? 0;
         scorers.set(game.homePlayerId, entry);
       }
       if (game.awayPlayerId != null) {
-        const entry = scorers.get(game.awayPlayerId) ?? { id: game.awayPlayerId, name: game.awayPlayerName ?? "", goals: 0 };
+        const entry = scorers.get(game.awayPlayerId) ?? { id: game.awayPlayerId, name: game.awayDisplayName ?? game.awayPlayerName ?? "", goals: 0 };
         entry.goals += game.awayScore ?? 0;
         scorers.set(game.awayPlayerId, entry);
       }
@@ -121,9 +142,11 @@ export function buildMatchResultData(options: BuildMatchResultOptions): MatchRes
         isHome,
         goals: (isHome ? game.homeScore : game.awayScore) ?? 0,
         rivalId: (isHome ? game.awayPlayerId : game.homePlayerId) ?? null,
-        rivalName: (isHome ? game.awayPlayerName : game.homePlayerName) ?? "",
+        rivalName: (isHome ? (game.awayDisplayName ?? game.awayPlayerName) : (game.homeDisplayName ?? game.homePlayerName)) ?? "",
         rivalGoals: (isHome ? game.awayScore : game.homeScore) ?? 0,
-        playerName: (isHome ? game.homePlayerName : game.awayPlayerName) ?? "",
+        playerName: (isHome ? (game.homeDisplayName ?? game.homePlayerName) : (game.awayDisplayName ?? game.awayPlayerName)) ?? "",
+        playerAvatar: (isHome ? game.homeAvatarUrl : game.awayAvatarUrl) ?? null,
+        rivalAvatar: (isHome ? game.awayAvatarUrl : game.homeAvatarUrl) ?? null,
       };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
@@ -138,12 +161,12 @@ export function buildMatchResultData(options: BuildMatchResultOptions): MatchRes
     name: fixture.manOfTheMatchName || decisiveGame.playerName || "Man of the Match",
     teamName: decisiveGame.isHome ? teamAName ?? "" : teamBName ?? "",
     teamLogoUrl: crestOf(decisiveGame.isHome ? fixture.participant1Id : fixture.participant2Id),
-    avatarUrl: avatarOf(motmId),
+    avatarUrl: avatarOf(motmId) ?? decisiveGame.playerAvatar ?? null,
     rating: motmRating,
     goals: motmGoals,
     duelVsPlayer: {
       name: decisiveGame.rivalName || "Opponent",
-      avatarUrl: avatarOf(decisiveGame.rivalId),
+      avatarUrl: avatarOf(decisiveGame.rivalId) ?? decisiveGame.rivalAvatar ?? null,
       goals: decisiveGame.rivalGoals,
     },
     goalPercentage: totalDuelGoals > 0 ? Math.round((motmGoals / totalDuelGoals) * 100) : 0,

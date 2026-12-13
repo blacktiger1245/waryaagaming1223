@@ -1780,6 +1780,150 @@ router.put("/teams/:id/matches/:matchId/lineup", async (req, res) => {
   return res.json({ ok: true, lineup: playerIds });
 });
 
+// ── Match substitutions  (President/Coach) ────────────────────────────────────
+// A substitution swaps one of the clan's submitted line-up players for another
+// squad member: the player coming OUT loses his `match_team_rosters` seat and
+// the player coming IN takes it, so the admin pairing screen only ever offers
+// the CURRENT line-up. Each swap is recorded in `match_substitutions` and is
+// rendered under the line-up on the clan page (green arrow = in, red = out).
+
+/** One recorded line-up substitution, with display names for both players. */
+type MatchSubstitution = {
+  id: number;
+  matchId: number;
+  teamId: number;
+  playerOutId: number;
+  playerOutName: string;
+  playerOutAvatarUrl: string | null;
+  playerInId: number;
+  playerInName: string;
+  playerInAvatarUrl: string | null;
+  createdAt: string;
+};
+
+/** Load every substitution recorded for one clan's line-up in one fixture. */
+async function loadMatchSubstitutions(matchId: number, teamId: number): Promise<MatchSubstitution[]> {
+  const rows = rawRows<{
+    id: number;
+    match_id: number;
+    team_id: number;
+    player_out_id: number;
+    player_out_name: string | null;
+    player_out_avatar: string | null;
+    player_in_id: number;
+    player_in_name: string | null;
+    player_in_avatar: string | null;
+    created_at: Date | string;
+  }>(
+    await db.execute(sql`
+      SELECT s."id", s."match_id", s."team_id",
+             s."player_out_id",
+             COALESCE(out_p."display_name", out_p."username", 'Unknown player') AS "player_out_name",
+             out_p."avatar_url" AS "player_out_avatar",
+             s."player_in_id",
+             COALESCE(in_p."display_name", in_p."username", 'Unknown player')  AS "player_in_name",
+             in_p."avatar_url"  AS "player_in_avatar",
+             s."created_at"
+        FROM "match_substitutions" s
+        LEFT JOIN "players" out_p ON out_p."id" = s."player_out_id"
+        LEFT JOIN "players" in_p  ON in_p."id"  = s."player_in_id"
+       WHERE s."match_id" = ${matchId} AND s."team_id" = ${teamId}
+       ORDER BY s."id" ASC
+    `),
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    matchId: Number(r.match_id),
+    teamId: Number(r.team_id),
+    playerOutId: Number(r.player_out_id),
+    playerOutName: r.player_out_name ?? "Unknown player",
+    playerOutAvatarUrl: r.player_out_avatar ?? null,
+    playerInId: Number(r.player_in_id),
+    playerInName: r.player_in_name ?? "Unknown player",
+    playerInAvatarUrl: r.player_in_avatar ?? null,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+// GET /teams/:id/matches/:matchId/substitutions — the swaps recorded for this
+// clan's line-up in this fixture (listed under the line-up with the arrows).
+router.get("/teams/:id/matches/:matchId/substitutions", async (req, res) => {
+  const ctx = await resolveLineupContext(req, res);
+  if (!ctx) return;
+  const substitutions = await loadMatchSubstitutions(ctx.matchId, ctx.teamId);
+  return res.json({ substitutions });
+});
+
+// POST /teams/:id/matches/:matchId/substitutions — swap one submitted line-up
+// player (OUT) for a squad member who is not in the line-up (IN). Body:
+// `{ playerOutId, playerInId }`. The line-up keeps its size, so the tournament's
+// players-per-team cap is never affected.
+router.post("/teams/:id/matches/:matchId/substitutions", async (req, res) => {
+  const ctx = await resolveLineupContext(req, res);
+  if (!ctx) return;
+  const { teamId, matchId, match } = ctx;
+
+  // Once the fixture is completed the result is settled — no more swaps.
+  if (match.status === "completed") {
+    return res.status(400).json({ error: "This match is already completed — substitutions are closed." });
+  }
+
+  const body = (req.body ?? {}) as { playerOutId?: unknown; playerInId?: unknown };
+  const playerOutId = Number(body.playerOutId);
+  const playerInId = Number(body.playerInId);
+  if (!Number.isInteger(playerOutId) || !Number.isInteger(playerInId)) {
+    return res.status(400).json({ error: "playerOutId and playerInId are required" });
+  }
+  if (playerOutId === playerInId) {
+    return res.status(400).json({ error: "The incoming player must be different from the outgoing player" });
+  }
+
+  // The player coming OUT must be in the submitted line-up, and the player
+  // coming IN must be a squad member who is not in the line-up yet.
+  const lineup = playerIdColumn(
+    await db.execute(
+      sql`SELECT "player_id" FROM "match_team_rosters"
+          WHERE "match_id" = ${matchId} AND "team_id" = ${teamId}`,
+    ),
+  );
+  if (!lineup.includes(playerOutId)) {
+    return res.status(400).json({ error: "That player is not in your line-up for this match" });
+  }
+  if (lineup.includes(playerInId)) {
+    return res.status(400).json({ error: "That player is already in your line-up" });
+  }
+  const [incoming] = await db
+    .select({ id: playersTable.id })
+    .from(playersTable)
+    .where(and(eq(playersTable.id, playerInId), eq(playersTable.teamId, teamId)));
+  if (!incoming) {
+    return res.status(403).json({ error: "The incoming player is not a member of your clan" });
+  }
+
+  const createdBy = req.session?.userId ?? null;
+  await db.transaction(async (tx) => {
+    // Swap the seats: the outgoing player loses his, the incoming one takes it.
+    await tx.execute(
+      sql`DELETE FROM "match_team_rosters"
+           WHERE "match_id" = ${matchId} AND "team_id" = ${teamId} AND "player_id" = ${playerOutId}`,
+    );
+    await tx.execute(
+      sql`INSERT INTO "match_team_rosters" ("match_id", "team_id", "player_id")
+          VALUES (${matchId}, ${teamId}, ${playerInId})
+          ON CONFLICT ("match_id", "team_id", "player_id") DO NOTHING`,
+    );
+    // Record the swap so it can be listed under the line-up afterwards.
+    await tx.execute(
+      sql`INSERT INTO "match_substitutions" ("match_id", "team_id", "player_out_id", "player_in_id", "created_by")
+          VALUES (${matchId}, ${teamId}, ${playerOutId}, ${playerInId}, ${createdBy})`,
+    );
+  });
+
+  const substitutions = await loadMatchSubstitutions(matchId, teamId);
+  const updatedLineup = lineup.filter((id) => id !== playerOutId).concat(playerInId);
+  return res.status(201).json({ ok: true, lineup: updatedLineup, substitutions });
+});
+
 // ── Tournament line-up  (President/Coach) ─────────────────────────────────────
 // The clan's playing line-up for a WHOLE tournament (the players who will play it,
 // player vs player), capped by the admin's players-per-team limit. The initial

@@ -1183,7 +1183,7 @@ export default function RankingsPage() {
   const [selectedSeasonId, setSelectedSeasonId] = useState<number | null>(null);
   const [seasonDropdownOpen, setSeasonDropdownOpen] = useState(false);
 
-  type SortKey = "rank" | "rating" | "marketValue" | "matchesPlayed" | "matchesWon" | "draws" | "points";
+  type SortKey = "rank" | "rating" | "marketValue" | "matchesPlayed" | "matchesWon" | "draws" | "goals" | "points";
   const [sortKey, setSortKey] = useState<SortKey>("rank");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
@@ -1369,7 +1369,7 @@ export default function RankingsPage() {
             )}
 
             <div className="rounded-xl border border-border overflow-x-auto shadow-[0_10px_30px_-20px_rgba(251,146,60,0.35)]">
-              <table className="w-full min-w-[700px]">
+              <table className="w-full min-w-[780px]">
                 <thead>
                   <tr className="border-b border-border bg-muted/20">
                     {/* # */}
@@ -1392,13 +1392,14 @@ export default function RankingsPage() {
                     <SortTh label="Match" k="matchesPlayed" />
                     <SortTh label="Win"   k="matchesWon" />
                     <SortTh label="Draw"  k="draws" />
+                    <SortTh label="Goals" k="goals" />
                     <SortTh label="Pts"   k="points" />
                   </tr>
                 </thead>
                 <tbody>
                   {playerRankingsError ? (
                     <tr className="border-b border-border last:border-0">
-                      <td colSpan={9} className="px-4 py-8 text-center text-destructive">
+                      <td colSpan={10} className="px-4 py-8 text-center text-destructive">
                         <p className="font-bold">Failed to load rankings</p>
                         <p className="text-xs mt-1 text-muted-foreground">
                           {playerRankingsError instanceof Error ? playerRankingsError.message : "Unknown error"}
@@ -1408,12 +1409,12 @@ export default function RankingsPage() {
                   ) : activePlayerLoading
                     ? Array.from({ length: 10 }).map((_, i) => (
                         <tr key={i} className="border-b border-border">
-                          <td colSpan={9} className="px-4 py-3"><Skeleton className="h-5 w-full" /></td>
+                          <td colSpan={10} className="px-4 py-3"><Skeleton className="h-5 w-full" /></td>
                         </tr>
                       ))
                     : sortedPlayers.length === 0 ? (
                         <tr className="border-b border-border last:border-0">
-                          <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
+                          <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground">
                             {period === "seasonal"
                               ? activeSeason
                                 ? `No completed matches found for ${activeSeason.name}.`
@@ -1512,6 +1513,8 @@ export default function RankingsPage() {
                             <td className="px-3 py-3 text-center text-sm font-bold text-primary">{p.matchesWon}</td>
                             {/* Draw */}
                             <td className="px-3 py-3 text-center text-sm font-bold text-muted-foreground">{pp.draws ?? 0}</td>
+                            {/* Goals — scored in solo fixtures AND clan player-vs-player duels */}
+                            <td className="px-3 py-3 text-center text-sm font-bold text-emerald-400">{pp.goals ?? 0}</td>
                             {/* Points */}
                             <td className="px-3 py-3 text-center">
                               <span className="text-sm font-black text-primary">{Math.round(p.points)}</span>

@@ -41,7 +41,7 @@ function ClanCard({ team, index }: { team: any; index: number }) {
                 [{team.tag}]
               </div>
             )}
-            <div className="text-xs text-muted-foreground mt-1">Captain: {team.captainName}</div>
+            <div className="text-xs text-muted-foreground mt-1">President: {team.presidentName}</div>
           </div>
 
           <div className="flex items-center justify-between gap-1 border-t border-border px-4 py-3">

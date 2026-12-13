@@ -129,6 +129,7 @@ router.get("/rankings/players", async (req, res) => {
           wins: p.matchesWon,
           losses: p.matchesLost,
           draws: (p as any).draws ?? 0,
+          goals: (p as any).goalsScored ?? 0,
           points: p.points,
           marketValue: (p as any).marketValue ?? 0,
           rating: Math.min(5, p.matchesWon),
@@ -151,6 +152,7 @@ router.get("/rankings/players", async (req, res) => {
         wins: tally.wins,
         losses: tally.losses,
         draws: tally.draws,
+        goals: tally.goals,
         points,
         marketValue: pointsToMarketValue(points),
         // Star rating (0–5) from real wins, so the column is never blank.
@@ -177,6 +179,7 @@ router.get("/rankings/players", async (req, res) => {
       matchesWon: r.wins,
       matchesLost: r.losses,
       draws: r.draws,
+      goals: r.goals,
       winRate: r.played > 0 ? r.wins / r.played : 0,
       lossRate: r.played > 0 ? r.losses / r.played : 0,
       rating: r.rating,

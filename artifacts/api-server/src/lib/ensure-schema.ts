@@ -334,6 +334,21 @@ export async function ensureClanTournamentSchema(): Promise<StartupTaskOutcome> 
        "created_at" timestamp NOT NULL DEFAULT now(),
        CONSTRAINT "mtr_unique" UNIQUE ("match_id", "team_id", "player_id")
      );`,
+    // Match substitutions: every swap a President/Coach makes to an already
+    // submitted per-match line-up (player OUT → player IN). The swap itself is
+    // applied to `match_team_rosters` above; this table only records the history
+    // rendered under the line-up on the clan page (green arrow = in, red = out).
+    `CREATE TABLE IF NOT EXISTS "match_substitutions" (
+       "id" serial PRIMARY KEY,
+       "match_id" integer NOT NULL,
+       "team_id" integer NOT NULL,
+       "player_out_id" integer NOT NULL,
+       "player_in_id" integer NOT NULL,
+       "created_by" integer,
+       "created_at" timestamp NOT NULL DEFAULT now()
+     );`,
+    `CREATE INDEX IF NOT EXISTS "match_substitutions_match_team_idx"
+        ON "match_substitutions" ("match_id", "team_id");`,
   ];
   try {
     for (const sql of statements) {

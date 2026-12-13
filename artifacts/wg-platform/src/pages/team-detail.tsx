@@ -5,6 +5,7 @@ import {
   Shield, Users, Trophy, ArrowLeft, UserCircle2,
   Star, Crown, TrendingUp, ChevronRight, Calendar, Clock, Swords,
   UserPlus, UserMinus, RefreshCw, Search, X, Check, AlertTriangle, ArrowLeftRight,
+  ArrowUp, ArrowDown, ArrowRight,
   MessageCircle, Lock, Send, Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -276,6 +277,18 @@ interface TeamMatchGame {
   status: string;
 }
 
+// One recorded line-up substitution for a fixture (green arrow = in, red = out).
+interface MatchSub {
+  id: number;
+  playerOutId: number;
+  playerOutName: string;
+  playerOutAvatarUrl: string | null;
+  playerInId: number;
+  playerInName: string;
+  playerInAvatarUrl: string | null;
+  createdAt: string;
+}
+
 function MatchPlayerGamesDialog({
   match,
   teamId,
@@ -351,6 +364,50 @@ function MatchPlayerGamesDialog({
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
+  // ── Substitutions (President/Coach) ──────────────────────────────────────────
+  // A substitution swaps one submitted line-up player (OUT) for a squad member
+  // who is not in the line-up (IN). The API applies the swap to the per-match
+  // roster (so the admin pairing screen always offers the current line-up) and
+  // records it; the list below renders it under the line-up with the swap
+  // arrows — green = player coming in, red = player going out.
+  const [subOpen, setSubOpen] = useState(false);
+  const [subOutId, setSubOutId] = useState<number | null>(null);
+  const [subInId, setSubInId] = useState<number | null>(null);
+  const { data: subsData } = useQuery<{ substitutions: MatchSub[] }>({
+    queryKey: ["match-subs", teamId, match.id],
+    queryFn: async () => {
+      const r = await fetch(`/api/teams/${teamId}/matches/${match.id}/substitutions`, { credentials: "include" });
+      if (!r.ok) throw new Error("Failed to load substitutions");
+      return r.json();
+    },
+    enabled: canManage && inMatch,
+  });
+  const substitutions = subsData?.substitutions ?? [];
+  // The bench: squad members who are NOT currently in the submitted line-up.
+  const benchPlayers = lineupSquad.filter((p) => !selectedLineup.includes(p.id));
+  const makeSub = useMutation({
+    mutationFn: async () => {
+      const r = await fetch(`/api/teams/${teamId}/matches/${match.id}/substitutions`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ playerOutId: subOutId, playerInId: subInId }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d as { error?: string })?.error ?? "Could not make the substitution");
+      return d;
+    },
+    onSuccess: () => {
+      toast({ title: "Substitution made", description: "The incoming player takes the outgoing player's seat in the line-up." });
+      setSubOpen(false);
+      setSubOutId(null);
+      setSubInId(null);
+      qc.invalidateQueries({ queryKey: ["match-lineup", teamId, match.id] });
+      qc.invalidateQueries({ queryKey: ["match-subs", teamId, match.id] });
+    },
+    onError: (err: Error) => toast({ title: "Could not substitute", description: err.message, variant: "destructive" }),
+  });
+
   const isP1 = match.participant1Id === teamId;
   const teamScore   = isP1 ? match.participant1Score : match.participant2Score;
   const oppScore    = isP1 ? match.participant2Score : match.participant1Score;
@@ -400,14 +457,24 @@ function MatchPlayerGamesDialog({
                       </p>
                     </div>
                     {!match.status || match.status !== "completed" ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="gap-1.5 text-xs font-bold h-8 shrink-0"
-                        onClick={() => { setLineupSel(null); setLineupOpen((o) => !o); }}
-                      >
-                        <UserPlus className="w-3 h-3" /> {lineupOpen ? "Close" : "Edit Line-up"}
-                      </Button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 text-xs font-bold h-8"
+                          onClick={() => { setLineupSel(null); setSubOpen(false); setLineupOpen((o) => !o); }}
+                        >
+                          <UserPlus className="w-3 h-3" /> {lineupOpen ? "Close" : "Edit Line-up"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 text-xs font-bold h-8 border-amber-500/40 text-amber-400 hover:bg-amber-500/10 hover:text-amber-300"
+                          onClick={() => { setSubOutId(null); setSubInId(null); setLineupOpen(false); setSubOpen((o) => !o); }}
+                        >
+                          <ArrowLeftRight className="w-3 h-3" /> Substitution
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -427,6 +494,49 @@ function MatchPlayerGamesDialog({
                         </span>
                       );
                     })}
+                  </div>
+
+                  {/* Substitutions recorded for this line-up — green = coming in, red = going out */}
+                  <div className="mt-3 pt-3 border-t border-zinc-800">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-zinc-500 flex items-center gap-1.5">
+                      <ArrowLeftRight className="w-3 h-3" /> Substitutions
+                    </p>
+                    {substitutions.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500 mt-1.5">No substitutions made yet.</p>
+                    ) : (
+                      <div className="mt-2 space-y-1.5">
+                        {substitutions.map((sub) => (
+                          <div key={sub.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 px-2.5 py-1.5">
+                            <span className="flex items-center gap-1.5 text-[11px] font-bold text-green-400">
+                              <ArrowUp className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                              {sub.playerInAvatarUrl ? (
+                                <img src={sub.playerInAvatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
+                              ) : (
+                                <span className="flex w-5 h-5 items-center justify-center rounded-full bg-zinc-700 text-[9px] font-black text-zinc-300">
+                                  {sub.playerInName.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <span className="truncate max-w-[140px]">{sub.playerInName}</span>
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                            <span className="flex items-center gap-1.5 text-[11px] font-bold text-red-400">
+                              <ArrowDown className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                              {sub.playerOutAvatarUrl ? (
+                                <img src={sub.playerOutAvatarUrl} alt="" className="w-5 h-5 rounded-full object-cover" />
+                              ) : (
+                                <span className="flex w-5 h-5 items-center justify-center rounded-full bg-zinc-700 text-[9px] font-black text-zinc-300">
+                                  {sub.playerOutName.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <span className="truncate max-w-[140px]">{sub.playerOutName}</span>
+                            </span>
+                            <span className="ml-auto text-[10px] text-zinc-600 tabular-nums">
+                              {new Date(sub.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </>
               ) : (
@@ -487,6 +597,96 @@ function MatchPlayerGamesDialog({
                     onClick={() => saveLineup.mutate()}
                   >
                     {saveLineup.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} Save line-up
+                  </Button>
+                </div>
+              )}
+              {subOpen && (
+                <div className="mt-3 space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                  <p className="text-[11px] text-zinc-400">
+                    Pick the player coming <span className="font-bold text-green-400">IN</span> and the player coming{" "}
+                    <span className="font-bold text-red-400">OUT</span> — the line-up updates immediately for the administrator's pairing.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Player OUT — from the current submitted line-up */}
+                    <div>
+                      <p className="mb-1.5 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-red-400">
+                        <ArrowDown className="w-3 h-3" /> Player out (line-up)
+                      </p>
+                      <div className="max-h-40 overflow-y-auto rounded-lg border border-zinc-800">
+                        {selectedLineup.length === 0 ? (
+                          <p className="p-3 text-center text-xs text-zinc-500">No players in the line-up.</p>
+                        ) : (
+                          selectedLineup.map((pid) => {
+                            const p = lineupSquad.find((s) => s.id === pid);
+                            const name = p?.name ?? `Player ${pid}`;
+                            const picked = subOutId === pid;
+                            return (
+                              <button
+                                key={pid}
+                                type="button"
+                                onClick={() => setSubOutId(picked ? null : pid)}
+                                className={`w-full flex items-center gap-2 px-3 py-2 border-b border-zinc-800 last:border-0 text-left transition-colors ${picked ? "bg-red-500/10" : "hover:bg-zinc-800/60"}`}
+                              >
+                                {p?.avatarUrl ? (
+                                  <img src={p.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover shrink-0" />
+                                ) : (
+                                  <span className="flex w-6 h-6 items-center justify-center rounded-full bg-zinc-800 text-[9px] font-black text-zinc-400 shrink-0">
+                                    {name.charAt(0).toUpperCase()}
+                                  </span>
+                                )}
+                                <span className="flex-1 text-xs font-bold truncate text-zinc-200">{name}</span>
+                                {picked
+                                  ? <Check className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                  : <span className="w-3.5 h-3.5 rounded border border-zinc-600 shrink-0" />}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                    {/* Player IN — from the bench (squad members not in the line-up) */}
+                    <div>
+                      <p className="mb-1.5 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-green-400">
+                        <ArrowUp className="w-3 h-3" /> Player in (bench)
+                      </p>
+                      <div className="max-h-40 overflow-y-auto rounded-lg border border-zinc-800">
+                        {benchPlayers.length === 0 ? (
+                          <p className="p-3 text-center text-xs text-zinc-500">No players on the bench.</p>
+                        ) : (
+                          benchPlayers.map((p) => {
+                            const picked = subInId === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => setSubInId(picked ? null : p.id)}
+                                className={`w-full flex items-center gap-2 px-3 py-2 border-b border-zinc-800 last:border-0 text-left transition-colors ${picked ? "bg-green-500/10" : "hover:bg-zinc-800/60"}`}
+                              >
+                                {p.avatarUrl ? (
+                                  <img src={p.avatarUrl} alt="" className="w-6 h-6 rounded-full object-cover shrink-0" />
+                                ) : (
+                                  <span className="flex w-6 h-6 items-center justify-center rounded-full bg-zinc-800 text-[9px] font-black text-zinc-400 shrink-0">
+                                    {p.name.charAt(0).toUpperCase()}
+                                  </span>
+                                )}
+                                <span className="flex-1 text-xs font-bold truncate text-zinc-200">{p.name}</span>
+                                {picked
+                                  ? <Check className="w-3.5 h-3.5 text-green-400 shrink-0" />
+                                  : <span className="w-3.5 h-3.5 rounded border border-zinc-600 shrink-0" />}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    className="gap-1.5 text-xs font-bold h-8 bg-amber-500 hover:bg-amber-400 text-black"
+                    disabled={subOutId == null || subInId == null || makeSub.isPending}
+                    onClick={() => makeSub.mutate()}
+                  >
+                    {makeSub.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowLeftRight className="w-3 h-3" />} Confirm Substitution
                   </Button>
                 </div>
               )}

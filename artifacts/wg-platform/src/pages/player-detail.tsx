@@ -359,6 +359,24 @@ export default function PlayerDetailPage() {
   // ── tab panels ──────────────────────────────────────────────────────────────
   function ContractTab() {
     if (!player) return null;
+    // Seasonal contract details: the player signed for 1 or 2 seasons and the
+    // remaining count is decremented each time an admin ends the current season
+    // (at 0 he is released back to free agency). The API spreads the full player
+    // row, so these fields are present at runtime even though the generated
+    // Player type does not declare them (same cast pattern as teamLogoUrl/teamTag).
+    const cp = player as any;
+    const contractSeasons = typeof cp.contractSeasons === "number" ? cp.contractSeasons : null;
+    const contractSeasonsLeft = typeof cp.contractSeasonsLeft === "number" ? cp.contractSeasonsLeft : null;
+    const contractLengthLabel =
+      contractSeasons != null ? `${contractSeasons} season${contractSeasons === 1 ? "" : "s"}` : null;
+    const contractRemainingLabel =
+      contractSeasonsLeft != null
+        ? `${contractSeasonsLeft} season${contractSeasonsLeft === 1 ? "" : "s"} remaining`
+        : null;
+    const signedSeasonName =
+      cp.contractSignedSeasonId != null
+        ? ((seasons as any[]).find((s) => s?.id === cp.contractSignedSeasonId)?.name ?? null)
+        : null;
     return (
       <div className="space-y-4">
         {/* Current Club */}
@@ -397,7 +415,7 @@ export default function PlayerDetailPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-6 pt-2 border-t border-border">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-6 pt-2 border-t border-border">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground uppercase tracking-wider">
                     <CalendarDays className="w-3.5 h-3.5" />
@@ -405,6 +423,30 @@ export default function PlayerDetailPage() {
                   </div>
                   <div className="text-primary font-bold text-lg">Active</div>
                   <div className="text-xs text-muted-foreground">Member since joining</div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground uppercase tracking-wider">
+                    <ScrollText className="w-3.5 h-3.5" />
+                    Contract Length
+                  </div>
+                  <div className="font-bold text-lg">{contractLengthLabel ?? "—"}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {signedSeasonName ? `Signed in ${signedSeasonName}` : "Signed for 1 or 2 seasons"}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground uppercase tracking-wider">
+                    <Activity className="w-3.5 h-3.5" />
+                    Seasons Remaining
+                  </div>
+                  <div className="font-bold text-lg">{contractRemainingLabel ?? "—"}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {contractSeasonsLeft != null
+                      ? contractSeasonsLeft <= 1
+                        ? "Final season — released at 0"
+                        : "Safe through this season"
+                      : "No seasonal contract on record"}
+                  </div>
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground uppercase tracking-wider">
