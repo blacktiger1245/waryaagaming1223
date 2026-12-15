@@ -28,7 +28,7 @@ import {
   playersTable,
   teamsTable,
 } from "@workspace/db";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 
 const router = Router();
 
@@ -172,11 +172,12 @@ router.get("/clan-tournament/top-players", async (req, res) => {
   const tournamentId = toIntOrNull(req.query.tournamentId);
   const requestedRound = toIntOrNull(req.query.round);
 
-  // 1. Clan tournaments in scope.
+  // 1. Clan tournaments in scope. A clan tournament may be stored with the
+  //    default "solo" type, so the clan flag counts too.
   const clanTournaments = await db
     .select({ id: tournamentsTable.id, seasonId: tournamentsTable.seasonId })
     .from(tournamentsTable)
-    .where(eq(tournamentsTable.isClanTournament, true));
+    .where(or(eq(tournamentsTable.isClanTournament, true), eq(tournamentsTable.tournamentType, "team")));
 
   let scopeTournaments = clanTournaments;
   if (tournamentId !== null) scopeTournaments = clanTournaments.filter((t) => t.id === tournamentId);

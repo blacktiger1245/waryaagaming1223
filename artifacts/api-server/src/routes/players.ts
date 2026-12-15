@@ -316,7 +316,8 @@ router.get("/players/:id/match-history", async (req, res) => {
     .leftJoin(tournamentsTable, eq(matchesTable.tournamentId, tournamentsTable.id))
     .where(
       sql`(${matchesTable.participant1Id} = ${params.data.id} OR ${matchesTable.participant2Id} = ${params.data.id})
-          AND (${tournamentsTable.tournamentType} IS NULL OR ${tournamentsTable.tournamentType} <> 'team')`
+          AND COALESCE(${tournamentsTable.tournamentType}, '') <> 'team'
+          AND COALESCE(${tournamentsTable.isClanTournament}, false) = false`
     )
     .orderBy(desc(matchesTable.createdAt))
     .limit(50);
@@ -339,15 +340,28 @@ router.get("/players/:id/player-games", async (req, res) => {
 
   // Matchups reference players by id, but older/manual pairings may only have a
   // name. Include those name-only rows so a player's profile still shows every
-  // duel they played (and normalise their id below).
+  // duel they played (and normalise their id below). Name matching is
+  // case-insensitive and trimmed — the same rule the statistics engine and the
+  // boot backfill apply — so a hand-typed alias cannot hide a real result.
   const playerNames = [player.displayName, player.username].filter(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
   );
-  const nameMatch = playerNames.length
-    ? or(
-        and(isNull(matchPlayerGamesTable.homePlayerId), inArray(matchPlayerGamesTable.homePlayerName, playerNames)),
-        and(isNull(matchPlayerGamesTable.awayPlayerId), inArray(matchPlayerGamesTable.awayPlayerName, playerNames)),
-      )
+  const nameKeys = playerNames.map((n) => n.trim().toLowerCase());
+  const nameMatch = nameKeys.length
+    ? sql`(
+        (${matchPlayerGamesTable.homePlayerId} IS NULL
+          AND ${matchPlayerGamesTable.homePlayerName} IS NOT NULL
+          AND lower(trim(${matchPlayerGamesTable.homePlayerName})) IN (${sql.join(
+            nameKeys.map((k) => sql`${k}`),
+            sql`, `,
+          )}))
+        OR (${matchPlayerGamesTable.awayPlayerId} IS NULL
+          AND ${matchPlayerGamesTable.awayPlayerName} IS NOT NULL
+          AND lower(trim(${matchPlayerGamesTable.awayPlayerName})) IN (${sql.join(
+            nameKeys.map((k) => sql`${k}`),
+            sql`, `,
+          )}))
+      )`
     : undefined;
 
   const games = await db
@@ -383,14 +397,14 @@ router.get("/players/:id/player-games", async (req, res) => {
     .orderBy(desc(matchesTable.createdAt))
     .limit(100);
 
-  const names = new Set(playerNames);
+  const names = new Set(nameKeys);
   return res.json(
     games.map((g) => ({
       ...g,
       // Attribute name-only rows to this player's actual id so every consumer
       // (profile aggregates, MOTM checks) sees a consistent home/away side.
-      homePlayerId: g.homePlayerId ?? (g.homePlayerName && names.has(g.homePlayerName) ? player.id : null),
-      awayPlayerId: g.awayPlayerId ?? (g.awayPlayerName && names.has(g.awayPlayerName) ? player.id : null),
+      homePlayerId: g.homePlayerId ?? (g.homePlayerName && names.has(g.homePlayerName.trim().toLowerCase()) ? player.id : null),
+      awayPlayerId: g.awayPlayerId ?? (g.awayPlayerName && names.has(g.awayPlayerName.trim().toLowerCase()) ? player.id : null),
     })),
   );
 });
