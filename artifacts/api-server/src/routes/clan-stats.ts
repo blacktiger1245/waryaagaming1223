@@ -341,11 +341,13 @@ router.get("/clan-tournament/stats", async (req, res) => {
   const seasonId = toIntOrNull(req.query.seasonId);
   const tournamentId = toIntOrNull(req.query.tournamentId);
 
-  // 1. Resolve which clan tournaments are in scope.
+  // 1. Resolve which clan tournaments are in scope. A clan tournament may be
+  //    stored with the default "solo" type, so the clan flag counts too — the
+  //    same rule the Clan Tournament page and the admin matches page apply.
   const clanTournaments = await db
     .select({ id: tournamentsTable.id, seasonId: tournamentsTable.seasonId })
     .from(tournamentsTable)
-    .where(eq(tournamentsTable.isClanTournament, true));
+    .where(or(eq(tournamentsTable.isClanTournament, true), eq(tournamentsTable.tournamentType, "team")));
 
   let scope = clanTournaments;
   if (tournamentId !== null) scope = clanTournaments.filter((t) => t.id === tournamentId);
@@ -791,4 +793,3 @@ router.get("/clan-tournament/transfers", async (req, res) => {
 });
 
 export default router;
-
