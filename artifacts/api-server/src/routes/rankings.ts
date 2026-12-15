@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { playersTable, teamsTable, hallOfFameTable, tournamentsTable, matchesTable, playerPoints, pointsToMarketValue } from "@workspace/db";
-import { eq, desc, inArray, sql, and } from "drizzle-orm";
+import { eq, desc, inArray, sql, and, or } from "drizzle-orm";
 import { GetPlayerRankingsQueryParams } from "@workspace/api-zod";
 import { computeAllPlayerTallies } from "../lib/stats-sync";
 
@@ -9,6 +9,98 @@ const router = Router();
 
 // ── Shared ranking helpers (weekly / monthly) ─────────────────────────────────
 type Match = typeof matchesTable.$inferSelect;
+
+// Result letter for one team in one completed fixture (for the Recent Form column).
+type Outcome = "W" | "D" | "L";
+
+/** Win/draw/loss of one completed fixture from the HOME side's perspective. */
+function fixtureOutcome(
+  winnerId: number | null,
+  homeId: number | null,
+  awayId: number | null,
+  homeScore: number,
+  awayScore: number,
+): Outcome {
+  if (winnerId != null) {
+    if (winnerId === homeId) return "W";
+    if (winnerId === awayId) return "L";
+  }
+  // Fallback for legacy rows recorded without an explicit winner: the scores decide.
+  if (homeScore > awayScore) return "W";
+  if (awayScore > homeScore) return "L";
+  return "D";
+}
+
+interface ClanFixtureResult {
+  participant1Id: number | null;
+  participant2Id: number | null;
+  participant1Score: number | null;
+  participant2Score: number | null;
+  winnerId: number | null;
+}
+
+/**
+ * Aggregate completed clan fixtures (participants are TEAM ids) into a per-team
+ * W/D/L/points record plus the last-5 recent form (most recent first).
+ * Wins award 3 points, draws 1 — exactly like the stored clan record.
+ */
+function aggregateTeamFixtures(rows: ClanFixtureResult[]): {
+  stats: Map<number, { wins: number; losses: number; draws: number; points: number; matchesPlayed: number }>;
+  form: Map<number, Outcome[]>;
+} {
+  const stats = new Map<number, { wins: number; losses: number; draws: number; points: number; matchesPlayed: number }>();
+  const form = new Map<number, Outcome[]>();
+  const ensure = (id: number) => {
+    let s = stats.get(id);
+    if (!s) {
+      s = { wins: 0, losses: 0, draws: 0, points: 0, matchesPlayed: 0 };
+      stats.set(id, s);
+    }
+    return s;
+  };
+  const pushForm = (id: number, letter: Outcome) => {
+    let f = form.get(id);
+    if (!f) {
+      f = [];
+      form.set(id, f);
+    }
+    if (f.length < 5) f.push(letter);
+  };
+
+  for (const m of rows) {
+    const t1 = m.participant1Id;
+    const t2 = m.participant2Id;
+    if (t1 == null && t2 == null) continue;
+    const s1 = m.participant1Score ?? 0;
+    const s2 = m.participant2Score ?? 0;
+    // Outcome from the HOME side's perspective, then mirrored for the away side.
+    const homeOutcome = fixtureOutcome(m.winnerId, t1, t2, s1, s2);
+    const awayOutcome: Outcome = homeOutcome === "W" ? "L" : homeOutcome === "L" ? "W" : "D";
+
+    if (t1 != null) {
+      const s = ensure(t1);
+      s.matchesPlayed++;
+      if (homeOutcome === "W") { s.wins++; s.points += 3; }
+      else if (homeOutcome === "D") { s.draws++; s.points += 1; }
+      else { s.losses++; }
+      pushForm(t1, homeOutcome);
+    }
+    if (t2 != null && t2 !== t1) {
+      const s = ensure(t2);
+      s.matchesPlayed++;
+      if (awayOutcome === "W") { s.wins++; s.points += 3; }
+      else if (awayOutcome === "D") { s.draws++; s.points += 1; }
+      else { s.losses++; }
+      pushForm(t2, awayOutcome);
+    }
+  }
+  return { stats, form };
+}
+
+/** Sort key: the moment a result became official (fallback: fixture creation). */
+function resultTimestamp(m: Pick<Match, "resultSetAt" | "createdAt">): number {
+  return new Date(m.resultSetAt ?? m.createdAt ?? 0).getTime();
+}
 
 function aggregateMatches(matches: Match[]) {
   const statsMap = new Map<number, { wins: number; losses: number; draws: number; points: number }>();
@@ -190,8 +282,6 @@ router.get("/rankings/players", async (req, res) => {
 });
 
 router.get("/rankings/teams", async (req, res) => {
-  const teams = await db.select().from(teamsTable).orderBy(desc(teamsTable.points)).limit(50);
-
   // member counts
   const allPlayers = await db.select({ teamId: playersTable.teamId }).from(playersTable);
   const memberCounts = new Map<number, number>();
@@ -235,41 +325,30 @@ router.get("/rankings/teams", async (req, res) => {
     }
 
     // Keep only team-format matches (their participant ids are team ids).
+    // A clan tournament may be stored with the default "solo" type, so the clan
+    // flag counts too — otherwise a whole clan competition drops out of the
+    // team rankings.
     const tIds = [...new Set(matches.map((m) => m.tournamentId))];
     let teamTournamentIds = new Set<number>();
     if (tIds.length > 0) {
       const tournRows = await db
-        .select({ id: tournamentsTable.id, tournamentType: tournamentsTable.tournamentType })
+        .select({
+          id: tournamentsTable.id,
+          tournamentType: tournamentsTable.tournamentType,
+          isClanTournament: tournamentsTable.isClanTournament,
+        })
         .from(tournamentsTable)
         .where(inArray(tournamentsTable.id, tIds));
       teamTournamentIds = new Set(
-        tournRows.filter((r) => r.tournamentType === "team").map((r) => r.id),
+        tournRows.filter((r) => r.tournamentType === "team" || r.isClanTournament).map((r) => r.id),
       );
     }
     const teamMatches = matches.filter((m) => teamTournamentIds.has(m.tournamentId));
 
-    const statsMap = new Map<number, { wins: number; losses: number; draws: number; points: number }>();
-    const ensure = (id: number) => {
-      if (!statsMap.has(id)) statsMap.set(id, { wins: 0, losses: 0, draws: 0, points: 0 });
-      return statsMap.get(id)!;
-    };
-    for (const m of teamMatches) {
-      const t1 = m.participant1Id;
-      const t2 = m.participant2Id;
-      if (!t1 || !t2) continue;
-      if (m.winnerId != null) {
-        const w = m.winnerId;
-        const l = w === t1 ? t2 : t1;
-        ensure(w).wins += 1;
-        ensure(w).points += 3;
-        ensure(l).losses += 1;
-      } else {
-        ensure(t1).draws += 1;
-        ensure(t1).points += 1;
-        ensure(t2).draws += 1;
-        ensure(t2).points += 1;
-      }
-    }
+    // Most recent result first so the recent-form letters come out in order.
+    const { stats: statsMap, form } = aggregateTeamFixtures(
+      [...teamMatches].sort((a, b) => resultTimestamp(b) - resultTimestamp(a)),
+    );
 
     if (statsMap.size === 0) return res.json([]);
 
@@ -281,8 +360,8 @@ router.get("/rankings/teams", async (req, res) => {
 
     const rankedTeams = teamRows
       .map((team) => {
-        const s = statsMap.get(team.id) ?? { wins: 0, losses: 0, draws: 0, points: 0 };
-        return { team, ...s, matchesPlayed: s.wins + s.losses + s.draws };
+        const s = statsMap.get(team.id) ?? { wins: 0, losses: 0, draws: 0, points: 0, matchesPlayed: 0 };
+        return { team, ...s };
       })
       .sort((a, b) => b.points - a.points || b.wins - a.wins);
 
@@ -303,36 +382,74 @@ router.get("/rankings/teams", async (req, res) => {
           starRating,
           memberCount: memberCounts.get(r.team.id) ?? 0,
           change: null,
+          recentForm: form.get(r.team.id) ?? [],
         };
       }),
     );
   }
 
+  // ── All-time: rebuilt LIVE from every completed clan fixture ────────────────
+  // The stored teams.wins/points columns are maintained by the statistics sync,
+  // but ranking from the results directly keeps the ladder correct even when a
+  // sync was missed (e.g. clan tournaments stored with the default "solo" type)
+  // — and it fills the Recent Form column, which the stored path never had.
+  const clanFixtures = await db
+    .select({
+      participant1Id: matchesTable.participant1Id,
+      participant2Id: matchesTable.participant2Id,
+      participant1Score: matchesTable.participant1Score,
+      participant2Score: matchesTable.participant2Score,
+      winnerId: matchesTable.winnerId,
+      resultSetAt: matchesTable.resultSetAt,
+      createdAt: matchesTable.createdAt,
+    })
+    .from(matchesTable)
+    .innerJoin(tournamentsTable, eq(matchesTable.tournamentId, tournamentsTable.id))
+    .where(
+      and(
+        eq(matchesTable.status, "completed"),
+        or(eq(tournamentsTable.tournamentType, "team"), eq(tournamentsTable.isClanTournament, true)),
+      ),
+    )
+    .orderBy(desc(sql`COALESCE(${matchesTable.resultSetAt}, ${matchesTable.createdAt})`));
+
+  const { stats, form } = aggregateTeamFixtures(clanFixtures);
+
+  // Every clan stays listed (clans without results keep their zero row, like the
+  // old stored-points listing) — only the ORDER now follows the real results.
+  const allTeams = await db.select().from(teamsTable);
+  const rankedTeams = allTeams
+    .map((team) => {
+      const s = stats.get(team.id) ?? { wins: 0, losses: 0, draws: 0, points: 0, matchesPlayed: 0 };
+      return { team, ...s };
+    })
+    .sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.wins - a.wins ||
+        b.matchesPlayed - a.matchesPlayed ||
+        a.team.id - b.team.id,
+    )
+    .slice(0, 50);
+
   return res.json(
-    teams.map((t, i) => {
-      const wins = t.wins ?? 0;
-      const losses = t.losses ?? 0;
-      // The teams table stores wins/losses/points (3 per win, 1 per draw), so the
-      // draw count is recoverable: points − wins×3.
-      const draws = Math.max(0, Math.round((t.points ?? 0) - wins * 3));
-      const matchesPlayed = wins + losses + draws;
-      // star rating: 1 star per win up to 5, scaled by win rate if >5 wins
-      const starRating = matchesPlayed > 0 ? Math.min(5, Math.round((wins / matchesPlayed) * 5)) : 0;
+    rankedTeams.map((r, i) => {
+      const starRating = r.matchesPlayed > 0 ? Math.min(5, Math.round((r.wins / r.matchesPlayed) * 5)) : 0;
       return {
         rank: i + 1,
-        teamId: t.id,
-        name: t.name,
-        tag: t.tag,
-        logoUrl: t.logoUrl,
-        points: t.points,
-        wins,
-        losses,
-        draws,
-        matchesPlayed,
+        teamId: r.team.id,
+        name: r.team.name,
+        tag: r.team.tag,
+        logoUrl: r.team.logoUrl,
+        points: r.points,
+        wins: r.wins,
+        losses: r.losses,
+        draws: r.draws,
+        matchesPlayed: r.matchesPlayed,
         starRating,
-        memberCount: memberCounts.get(t.id) ?? 0,
+        memberCount: memberCounts.get(r.team.id) ?? 0,
         change: null,
-        recentForm: [] as string[],
+        recentForm: form.get(r.team.id) ?? [],
       };
     })
   );

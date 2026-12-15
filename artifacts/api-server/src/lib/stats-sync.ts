@@ -8,7 +8,7 @@ import {
   playerPoints,
   pointsToMarketValue,
 } from "@workspace/db";
-import { eq, and, or, isNull, isNotNull, inArray, desc, ne, sql } from "drizzle-orm";
+import { eq, and, or, isNull, isNotNull, inArray, desc, ne, not, sql } from "drizzle-orm";
 /**
  * Canonical statistics synchronisation.
  *
@@ -56,6 +56,61 @@ function resultOf(my: number, opp: number, recordedWinnerId: number | null, team
   return "draw";
 }
 
+type PlayerNameRow = { id: number; displayName: string | null; username: string | null };
+
+/** Case-insensitive, trimmed name → player id lookup (the shared matching rule). */
+function playerNameLookup(rows: PlayerNameRow[]): Map<string, number> {
+  const keyOf = (value: string | null | undefined): string =>
+    typeof value === "string" ? value.trim().toLowerCase() : "";
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    for (const key of [keyOf(row.displayName), keyOf(row.username)]) {
+      if (key && !map.has(key)) map.set(key, row.id);
+    }
+  }
+  return map;
+}
+
+/** Resolve the player behind one side of a duel, falling back to the stored name. */
+function resolveGamePlayerId(
+  playerId: number | null,
+  playerName: string | null | undefined,
+  idByName: Map<string, number>,
+): number | null {
+  if (playerId != null) return playerId;
+  const key = typeof playerName === "string" ? playerName.trim().toLowerCase() : "";
+  return key ? (idByName.get(key) ?? null) : null;
+}
+
+/**
+ * SQL condition matching every CLAN (team-vs-team) tournament.
+ *
+ * The rest of the app (clan pages, admin matches, registrations) treats a
+ * tournament as a clan competition when `is_clan_tournament` is true OR the
+ * type is 'team' — the creation form can store a clan tournament with the
+ * default type ("solo"), so BOTH flags must be honoured here. Without this the
+ * clan fixtures' participants (TEAM ids) leak into the player statistics and
+ * the player-vs-player duels are never credited.
+ */
+function clanTournamentCondition() {
+  return or(eq(tournamentsTable.tournamentType, "team"), eq(tournamentsTable.isClanTournament, true));
+}
+
+/**
+ * SQL condition matching every NON-clan tournament (solo player fixtures).
+ * A NULL tournament type (legacy/manual rows) counts as solo, but a clan-flagged
+ * tournament never does — its fixture participants are team ids, not players.
+ */
+function soloTournamentCondition() {
+  return or(
+    isNull(matchesTable.tournamentId),
+    and(
+      or(isNull(tournamentsTable.tournamentType), ne(tournamentsTable.tournamentType, "team")),
+      not(eq(tournamentsTable.isClanTournament, true)),
+    ),
+  );
+}
+
 /**
  * Recompute the stored statistics of the given players from every completed
  * fixture they took part in (solo matches + clan player-vs-player games).
@@ -67,6 +122,21 @@ export async function recomputePlayerStats(
 ): Promise<void> {
   const ids = uniqueIds(playerIds);
   if (ids.length === 0) return;
+
+  // Load the requested profiles once: they decide whether a statistic can be
+  // persisted at all, provide the display/username aliases used to credit
+  // pairings that were saved with a name only, and carry tournamentWins.
+  const profiles = await db
+    .select({
+      id: playersTable.id,
+      displayName: playersTable.displayName,
+      username: playersTable.username,
+      tournamentWins: playersTable.tournamentWins,
+    })
+    .from(playersTable)
+    .where(inArray(playersTable.id, ids));
+  const profileById = new Map(profiles.map((p) => [p.id, p]));
+  const idByName = playerNameLookup(profiles);
 
   const tallies = new Map<number, Tally>();
   for (const id of ids) tallies.set(id, emptyTally());
@@ -89,16 +159,11 @@ export async function recomputePlayerStats(
     .where(
       and(
         eq(matchesTable.status, "completed"),
-        // A tournament with no type (legacy/manual rows) is NOT a clan
-        // tournament, so its fixtures are player-vs-player results. It must be
-        // listed explicitly: in SQL both `tournament_type = 'solo'` and
-        // `tournament_type <> 'team'` evaluate to NULL for those rows, which
-        // silently dropped every result recorded in such a tournament.
-        or(
-          isNull(matchesTable.tournamentId),
-          isNull(tournamentsTable.tournamentType),
-          eq(tournamentsTable.tournamentType, "solo"),
-        ),
+        // Every fixture that is not a clan competition is a player-vs-player
+        // result. Clan tournaments (type 'team' OR the clan flag — the creation
+        // form can store a clan tournament with the default "solo" type) hold
+        // TEAM ids in the participant columns and must never feed this pass.
+        soloTournamentCondition(),
         or(inArray(matchesTable.participant1Id, ids), inArray(matchesTable.participant2Id, ids)),
       ),
     );
@@ -136,10 +201,15 @@ export async function recomputePlayerStats(
   // ── 2. Clan tournaments — player-vs-player games inside a fixture ─────────
   // A duel counts as soon as its own scoreline exists, even when other duels of
   // the same fixture are still pending, so profiles update immediately.
+  // Pairings saved with a name only (the profile id could not be resolved when
+  // the pairing was created) are credited through their stored name, exactly
+  // like the player profile's own duel feed does.
   const gameRows = await db
     .select({
       homePlayerId: matchPlayerGamesTable.homePlayerId,
+      homePlayerName: matchPlayerGamesTable.homePlayerName,
       awayPlayerId: matchPlayerGamesTable.awayPlayerId,
+      awayPlayerName: matchPlayerGamesTable.awayPlayerName,
       homeScore: matchPlayerGamesTable.homeScore,
       awayScore: matchPlayerGamesTable.awayScore,
     })
@@ -148,20 +218,27 @@ export async function recomputePlayerStats(
     .innerJoin(tournamentsTable, eq(matchesTable.tournamentId, tournamentsTable.id))
     .where(
       and(
-        eq(tournamentsTable.tournamentType, "team"),
+        clanTournamentCondition(),
         isNotNull(matchPlayerGamesTable.homeScore),
         isNotNull(matchPlayerGamesTable.awayScore),
         or(
           inArray(matchPlayerGamesTable.homePlayerId, ids),
           inArray(matchPlayerGamesTable.awayPlayerId, ids),
+          // Name-only sides: the id is unknown in SQL, so select every unlinked
+          // named side and resolve it against the profiles below.
+          and(isNull(matchPlayerGamesTable.homePlayerId), isNotNull(matchPlayerGamesTable.homePlayerName)),
+          and(isNull(matchPlayerGamesTable.awayPlayerId), isNotNull(matchPlayerGamesTable.awayPlayerName)),
         ),
       ),
     );
 
   for (const g of gameRows) {
+    const homeId = resolveGamePlayerId(g.homePlayerId, g.homePlayerName, idByName);
+    const awayId = resolveGamePlayerId(g.awayPlayerId, g.awayPlayerName, idByName);
+
     for (const playerId of ids) {
-      const isHome = g.homePlayerId === playerId;
-      const isAway = g.awayPlayerId === playerId;
+      const isHome = homeId === playerId;
+      const isAway = awayId === playerId;
       if (!isHome && !isAway) continue;
 
       const tally = tallies.get(playerId)!;
@@ -194,11 +271,8 @@ export async function recomputePlayerStats(
   // ── 4. Persist the recomputed numbers ────────────────────────────────────
   for (const playerId of ids) {
     const tally = tallies.get(playerId)!;
-    const [existing] = await db
-      .select({ tournamentWins: playersTable.tournamentWins })
-      .from(playersTable)
-      .where(eq(playersTable.id, playerId));
-    if (!existing) continue;
+    const profile = profileById.get(playerId);
+    if (!profile) continue;
 
     const matchesLost = Math.max(0, tally.played - tally.wins - tally.draws);
     const points = playerPoints({
@@ -227,7 +301,7 @@ export async function recomputePlayerStats(
         redCards: tally.redCards,
         winRate: tally.wins * 0.4,
         lossRate: matchesLost * 0.4,
-        tournamentWins: existing.tournamentWins ?? 0,
+        tournamentWins: profile.tournamentWins ?? 0,
       })
       .where(eq(playersTable.id, playerId));
   }
@@ -273,7 +347,7 @@ export async function recalculateTeamStats(teamIds: Array<number | null | undefi
     .where(
       and(
         eq(matchesTable.status, "completed"),
-        eq(tournamentsTable.tournamentType, "team"),
+        clanTournamentCondition(),
         or(inArray(matchesTable.participant1Id, ids), inArray(matchesTable.participant2Id, ids)),
       ),
     );
@@ -314,12 +388,15 @@ export async function syncStatsAfterFixture(
   // drop out of the totals, because only completed results are counted.
   const [tournament] = match.tournamentId
     ? await db
-        .select({ tournamentType: tournamentsTable.tournamentType })
+        .select({
+          tournamentType: tournamentsTable.tournamentType,
+          isClanTournament: tournamentsTable.isClanTournament,
+        })
         .from(tournamentsTable)
         .where(eq(tournamentsTable.id, match.tournamentId))
     : [null];
 
-  const isTeamMatch = tournament?.tournamentType === "team";
+  const isTeamMatch = tournament?.tournamentType === "team" || tournament?.isClanTournament === true;
 
   if (!isTeamMatch) {
     await recomputePlayerStats([match.participant1Id, match.participant2Id, match.manOfTheMatchId]);
@@ -330,13 +407,34 @@ export async function syncStatsAfterFixture(
   const games = await db
     .select({
       homePlayerId: matchPlayerGamesTable.homePlayerId,
+      homePlayerName: matchPlayerGamesTable.homePlayerName,
       awayPlayerId: matchPlayerGamesTable.awayPlayerId,
+      awayPlayerName: matchPlayerGamesTable.awayPlayerName,
     })
     .from(matchPlayerGamesTable)
     .where(eq(matchPlayerGamesTable.matchId, match.id));
 
+  // Pairings saved with a name only still belong to real profiles — resolve them
+  // with the same case-insensitive rule the statistics engine applies, so a
+  // name-only duel refreshes both players' numbers immediately.
+  const unresolvedNames = new Set<string>();
+  for (const g of games) {
+    if (g.homePlayerId == null && g.homePlayerName) unresolvedNames.add(g.homePlayerName.trim().toLowerCase());
+    if (g.awayPlayerId == null && g.awayPlayerName) unresolvedNames.add(g.awayPlayerName.trim().toLowerCase());
+  }
+  let resolvedByName: number[] = [];
+  if (unresolvedNames.size > 0) {
+    const aliases = await db
+      .select({ id: playersTable.id, displayName: playersTable.displayName, username: playersTable.username })
+      .from(playersTable);
+    const idByName = playerNameLookup(aliases);
+    resolvedByName = [...unresolvedNames]
+      .map((key) => idByName.get(key))
+      .filter((id): id is number => typeof id === "number");
+  }
+
   const playerIds = games.flatMap((g) => [g.homePlayerId, g.awayPlayerId]);
-  await recomputePlayerStats([...playerIds, match.manOfTheMatchId]);
+  await recomputePlayerStats([...playerIds, ...resolvedByName, match.manOfTheMatchId]);
   await recalculateTeamStats([match.participant1Id, match.participant2Id]);
 }
 
@@ -388,14 +486,10 @@ export async function computeAllPlayerTallies(
   // ── Solo tournament fixtures (participant columns hold player ids) ────────
   const soloConditions = [
     eq(matchesTable.status, "completed"),
-    // Every fixture that is not a clan tournament counts as a player result.
-    // A NULL tournament_type (legacy/manual rows) has to be listed explicitly:
-    // in SQL `tournament_type <> 'team'` is NULL — not TRUE — for those rows.
-    or(
-      isNull(matchesTable.tournamentId),
-      isNull(tournamentsTable.tournamentType),
-      ne(tournamentsTable.tournamentType, "team"),
-    ),
+    // Every fixture that is not a clan competition counts as a player result.
+    // Clan tournaments (type 'team' OR the clan flag) hold TEAM ids in the
+    // participant columns and must never be aggregated here.
+    soloTournamentCondition(),
   ];
   if (filter.tournamentIds) soloConditions.push(inArray(matchesTable.tournamentId, filter.tournamentIds));
   if (sinceExpr) soloConditions.push(sinceExpr);
@@ -450,8 +544,16 @@ export async function computeAllPlayerTallies(
   }
 
   // ── Clan duels (each player-vs-player game inside a clan fixture) ─────────
+  // Pairings saved with a name only are credited through their stored name —
+  // the same rule the player profile's duel feed applies, so the rankings and
+  // the profile can never disagree about the same duel.
+  const allPlayers = await db
+    .select({ id: playersTable.id, displayName: playersTable.displayName, username: playersTable.username })
+    .from(playersTable);
+  const idByName = playerNameLookup(allPlayers);
+
   const gameConditions = [
-    eq(tournamentsTable.tournamentType, "team"),
+    clanTournamentCondition(),
     isNotNull(matchPlayerGamesTable.homeScore),
     isNotNull(matchPlayerGamesTable.awayScore),
   ];
@@ -461,7 +563,9 @@ export async function computeAllPlayerTallies(
   const games = await db
     .select({
       homePlayerId: matchPlayerGamesTable.homePlayerId,
+      homePlayerName: matchPlayerGamesTable.homePlayerName,
       awayPlayerId: matchPlayerGamesTable.awayPlayerId,
+      awayPlayerName: matchPlayerGamesTable.awayPlayerName,
       homeScore: matchPlayerGamesTable.homeScore,
       awayScore: matchPlayerGamesTable.awayScore,
     })
@@ -471,20 +575,31 @@ export async function computeAllPlayerTallies(
     .where(and(...gameConditions));
 
   for (const g of games) {
-    if (g.homePlayerId == null || g.awayPlayerId == null) continue;
+    const homeId = resolveGamePlayerId(g.homePlayerId, g.homePlayerName, idByName);
+    const awayId = resolveGamePlayerId(g.awayPlayerId, g.awayPlayerName, idByName);
+
     const s1 = g.homeScore ?? 0;
     const s2 = g.awayScore ?? 0;
 
-    const a = forPlayer(g.homePlayerId);
-    const b = forPlayer(g.awayPlayerId);
-    a.played++; b.played++;
-    a.goals += s1; a.conceded += s2;
-    b.goals += s2; b.conceded += s1;
-    if (s2 === 0) a.cleanSheets++;
-    if (s1 === 0) b.cleanSheets++;
-    if (s1 > s2) { a.wins++; b.losses++; }
-    else if (s2 > s1) { b.wins++; a.losses++; }
-    else { a.draws++; b.draws++; }
+    // Each side is credited independently: a duel with one unknown opponent
+    // still counts for the player we could resolve.
+    const a = homeId != null ? forPlayer(homeId) : null;
+    const b = awayId != null ? forPlayer(awayId) : null;
+    if (!a && !b) continue;
+
+    if (a) {
+      a.played++;
+      a.goals += s1; a.conceded += s2;
+      if (s2 === 0) a.cleanSheets++;
+    }
+    if (b) {
+      b.played++;
+      b.goals += s2; b.conceded += s1;
+      if (s1 === 0) b.cleanSheets++;
+    }
+    if (s1 > s2) { if (a) a.wins++; if (b) b.losses++; }
+    else if (s2 > s1) { if (b) b.wins++; if (a) a.losses++; }
+    else { if (a) a.draws++; if (b) b.draws++; }
   }
 
   // ── Man of the Match (one award per completed fixture) ───────────────────
@@ -512,6 +627,11 @@ export async function computeAllPlayerTallies(
  * Older/manual player pairings only stored a display name. Link them to the
  * matching player profile so their goals/appearances/MOTM reach the profile and
  * the rankings. Runs as part of the boot refresh.
+ *
+ * Matching is case-insensitive and ignores surrounding whitespace — names were
+ * typed by hand, so "oday bahal" must still link to "Oday Bahal". Without this
+ * the duel stays invisible to every statistic even though the profile's own
+ * duel feed would have credited it by name.
  */
 export async function backfillPlayerGameIds(): Promise<number> {
   const rows = await db
@@ -527,34 +647,23 @@ export async function backfillPlayerGameIds(): Promise<number> {
 
   if (rows.length === 0) return 0;
 
-  const names = new Set<string>();
-  for (const row of rows) {
-    if (row.homePlayerId == null && row.homePlayerName) names.add(row.homePlayerName);
-    if (row.awayPlayerId == null && row.awayPlayerName) names.add(row.awayPlayerName);
-  }
-  if (names.size === 0) return 0;
+  const keyOf = (value: string | null | undefined): string =>
+    typeof value === "string" ? value.trim().toLowerCase() : "";
 
-  const list = Array.from(names);
   const players = await db
     .select({ id: playersTable.id, displayName: playersTable.displayName, username: playersTable.username })
-    .from(playersTable)
-    .where(or(inArray(playersTable.displayName, list), inArray(playersTable.username, list)));
-
-  const idByName = new Map<string, number>();
-  for (const p of players) {
-    if (p.displayName) idByName.set(p.displayName, p.id);
-    if (p.username) idByName.set(p.username, p.id);
-  }
+    .from(playersTable);
+  const idByName = playerNameLookup(players);
 
   let updated = 0;
   for (const row of rows) {
     const patch: { homePlayerId?: number; awayPlayerId?: number } = {};
-    if (row.homePlayerId == null && row.homePlayerName) {
-      const found = idByName.get(row.homePlayerName);
+    if (row.homePlayerId == null) {
+      const found = idByName.get(keyOf(row.homePlayerName));
       if (found) patch.homePlayerId = found;
     }
-    if (row.awayPlayerId == null && row.awayPlayerName) {
-      const found = idByName.get(row.awayPlayerName);
+    if (row.awayPlayerId == null) {
+      const found = idByName.get(keyOf(row.awayPlayerName));
       if (found) patch.awayPlayerId = found;
     }
     if (Object.keys(patch).length > 0) {
