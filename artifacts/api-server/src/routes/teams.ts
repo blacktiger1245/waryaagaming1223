@@ -983,15 +983,16 @@ router.post("/teams/:id/news", async (req, res) => {
   });
 });
 
-// ── GET /teams/:id/fixtures (matches the clan will play) ──────────────────────
-// Scheduled matches plus anything currently LIVE, so the clan profile's
-// Fixtures tab shows every match the clan still has to play (with the running
-// score for live ones). Completed results live in GET /teams/:id/matches.
+// ── GET /teams/:id/fixtures (every match drawn for the clan) ──────────────────
+// Returns ALL of the clan's team-tournament fixtures — scheduled, live AND
+// completed — so the clan profile's Fixtures tab shows the full draw grouped by
+// round ("Round 1", "Round 2", …) and keeps showing results after they come in.
+// Clan tournaments may be stored with the default "solo" type, so the clan flag
+// counts too (same rule as everywhere else in the app).
 router.get("/teams/:id/fixtures", async (req, res) => {
   const teamId = Number(req.params.id);
   if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
 
-  // Same team-tournament-only guard as the /matches endpoint.
   const matches = await db
     .select({
       id: matchesTable.id,
@@ -999,6 +1000,7 @@ router.get("/teams/:id/fixtures", async (req, res) => {
       tournamentName: tournamentsTable.name,
       round: matchesTable.round,
       roundName: matchesTable.roundName,
+      stage: matchesTable.stage,
       status: matchesTable.status,
       participant1Id: matchesTable.participant1Id,
       participant1Name: matchesTable.participant1Name,
@@ -1006,17 +1008,22 @@ router.get("/teams/:id/fixtures", async (req, res) => {
       participant2Id: matchesTable.participant2Id,
       participant2Name: matchesTable.participant2Name,
       participant2Score: matchesTable.participant2Score,
+      winnerId: matchesTable.winnerId,
+      winnerName: matchesTable.winnerName,
       scheduledAt: matchesTable.scheduledAt,
       streamUrl: matchesTable.streamUrl,
+      manOfTheMatchName: matchesTable.manOfTheMatchName,
     })
     .from(matchesTable)
     .leftJoin(tournamentsTable, eq(matchesTable.tournamentId, tournamentsTable.id))
     .where(
       sql`(${matchesTable.participant1Id} = ${teamId} OR ${matchesTable.participant2Id} = ${teamId})
-          AND ${matchesTable.status} IN ('scheduled', 'live')
-          AND ${tournamentsTable.tournamentType} = 'team'`
+          AND ${matchesTable.status} IN ('scheduled', 'live', 'completed')
+          AND (COALESCE(${tournamentsTable.tournamentType}, '') = 'team'
+               OR COALESCE(${tournamentsTable.isClanTournament}, false) = true)`
     )
-    .orderBy(matchesTable.scheduledAt);
+    // Round order so the profile renders "Round 1, Round 2, …" chronologically.
+    .orderBy(matchesTable.stage, matchesTable.round, matchesTable.scheduledAt, matchesTable.id);
 
   return res.json(matches);
 });
@@ -1088,10 +1095,12 @@ router.get("/teams/:id/matches", async (req, res) => {
   const teamId = Number(req.params.id);
   if (isNaN(teamId)) return res.status(400).json({ error: "Invalid team id" });
 
-  // Only return matches from team tournaments (tournamentType = 'team').
-  // participant1Id/participant2Id store player IDs in solo tournaments and
-  // team IDs in team tournaments — without this filter, a team whose numeric
-  // ID collides with a player ID would absorb that player's individual matches.
+  // Only return matches from clan/team tournaments (type 'team' OR the clan
+  // flag — the creation form can store a clan tournament with the default
+  // "solo" type). participant1Id/participant2Id store player IDs in solo
+  // tournaments and team IDs in team tournaments — without this filter, a team
+  // whose numeric ID collides with a player ID would absorb that player's
+  // individual matches.
   const matches = await db
     .select({
       id: matchesTable.id,
@@ -1117,7 +1126,8 @@ router.get("/teams/:id/matches", async (req, res) => {
     .where(
       sql`(${matchesTable.participant1Id} = ${teamId} OR ${matchesTable.participant2Id} = ${teamId})
           AND ${matchesTable.status} = 'completed'
-          AND ${tournamentsTable.tournamentType} = 'team'`
+          AND (COALESCE(${tournamentsTable.tournamentType}, '') = 'team'
+               OR COALESCE(${tournamentsTable.isClanTournament}, false) = true)`
     )
     .orderBy(desc(matchesTable.scheduledAt));
 
