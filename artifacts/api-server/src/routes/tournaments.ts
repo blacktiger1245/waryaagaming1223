@@ -1143,7 +1143,7 @@ router.get("/tournaments/:id/registration-status", async (req, res) => {
     .from(clanRegistrationsTable)
     .where(
       and(
-        eq(tournamentParticipantsTable.tournamentId, id),
+        eq(clanRegistrationsTable.tournamentId, id),
         eq(clanRegistrationsTable.teamId, player.teamId),
       ),
     )
