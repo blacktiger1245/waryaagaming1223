@@ -1,6 +1,19 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Eye, Pencil, Trash2, RefreshCw, LoaderCircle, ExternalLink, Image as ImageIcon } from "lucide-react";
+import {
+  ClipboardList,
+  Eye,
+  Pencil,
+  Trash2,
+  RefreshCw,
+  LoaderCircle,
+  ExternalLink,
+  Image as ImageIcon,
+  Search,
+  Shield,
+  User,
+  X,
+} from "lucide-react";
 import { storageUrl } from "@/lib/api";
 import { ImageLightbox } from "@/components/image-lightbox";
 
@@ -16,6 +29,7 @@ interface RegLog {
   displayName: string | null;
   userName: string;
   teamName: string | null;
+  playerTeamName: string | null;
 }
 
 async function apiFetch(path: string, opts?: RequestInit) {
@@ -33,6 +47,39 @@ const STATUS_COLORS: Record<string, string> = {
 
 const STATUS_OPTIONS = ["pending", "approved", "rejected"];
 
+// ── Search / filter (player or team) ──────────────────────────────────────────
+type SearchMode = "all" | "player" | "team";
+
+const SEARCH_MODES: Array<{ id: SearchMode; label: string; icon: typeof User; placeholder: string }> = [
+  { id: "all", label: "All", icon: ClipboardList, placeholder: "Search player, team, device or serial…" },
+  { id: "player", label: "Player", icon: User, placeholder: "Search a player by name, username or ID…" },
+  { id: "team", label: "Team", icon: Shield, placeholder: "Search a team — shows every member's logs…" },
+];
+
+/** Case-insensitive substring match used by every search mode. */
+function matchesSearch(log: RegLog, q: string, mode: SearchMode): boolean {
+  const hit = (value: string | null | undefined) => (value ?? "").toLowerCase().includes(q);
+  if (mode === "player") {
+    return hit(log.userName) || hit(log.username) || hit(log.displayName) || hit(String(log.userId));
+  }
+  if (mode === "team") {
+    // The team recorded on the submission OR the member's current clan — either
+    // match means the log belongs to a player of the searched team.
+    return hit(log.teamName) || hit(log.playerTeamName);
+  }
+  // All: player identity, team, device details and serial number.
+  return (
+    hit(log.userName) ||
+    hit(log.username) ||
+    hit(log.displayName) ||
+    hit(String(log.userId)) ||
+    hit(log.teamName) ||
+    hit(log.playerTeamName) ||
+    hit(log.deviceName) ||
+    hit(log.serialNumber)
+  );
+}
+
 export default function AdminRegistrationLogsPage() {
   const qc = useQueryClient();
   const { data: items = [], isLoading, isFetching, refetch } = useQuery<RegLog[]>({
@@ -47,6 +94,17 @@ export default function AdminRegistrationLogsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
+
+  // ── Search filter (All · Player · Team) ──────────────────────────────────────
+  const [searchMode, setSearchMode] = useState<SearchMode>("all");
+  const [search, setSearch] = useState("");
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((log) => matchesSearch(log, q, searchMode));
+  }, [items, search, searchMode]);
+  const activeMode = SEARCH_MODES.find((m) => m.id === searchMode) ?? SEARCH_MODES[0];
+  const isFiltering = search.trim().length > 0;
 
   function openEdit(log: RegLog) {
     setError("");
@@ -105,7 +163,8 @@ export default function AdminRegistrationLogsPage() {
         <div className="flex items-center gap-2">
           {items.length > 0 && (
             <span className="text-xs font-bold text-muted-foreground">
-              {items.length} log{items.length === 1 ? "" : "s"}
+              {isFiltering ? `${filteredItems.length} of ${items.length}` : items.length} log
+              {(isFiltering ? filteredItems.length : items.length) === 1 ? "" : "s"}
             </span>
           )}
           <button
@@ -116,6 +175,53 @@ export default function AdminRegistrationLogsPage() {
             <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} /> Refresh
           </button>
         </div>
+      </div>
+
+      {/* ── Search filter: specific player or specific team ── */}
+      <div className="rounded-xl border border-border bg-card p-4 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {SEARCH_MODES.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => setSearchMode(m.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-wide transition-colors ${
+                searchMode === m.id
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "border-border text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              <m.icon className="w-3.5 h-3.5" /> {m.label}
+            </button>
+          ))}
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setSearch("")}
+              placeholder={activeMode.placeholder}
+              className="w-full rounded-lg border border-border bg-background pl-9 pr-9 py-2 text-sm placeholder:text-muted-foreground/70"
+            />
+            {isFiltering && (
+              <button
+                onClick={() => setSearch("")}
+                title="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+        {isFiltering && (
+          <p className="text-xs font-bold text-muted-foreground">
+            {searchMode === "team"
+              ? `Showing ${filteredItems.length} log${filteredItems.length === 1 ? "" : "s"} from teams matching “${search.trim()}” — every member's logs of the matched team are listed.`
+              : searchMode === "player"
+                ? `Showing ${filteredItems.length} log${filteredItems.length === 1 ? "" : "s"} from players matching “${search.trim()}”.`
+                : `Showing ${filteredItems.length} of ${items.length} log${items.length === 1 ? "" : "s"} matching “${search.trim()}”.`}
+          </p>
+        )}
       </div>
 
       {isLoading ? (
@@ -129,6 +235,21 @@ export default function AdminRegistrationLogsPage() {
           <p className="text-sm text-muted-foreground">
             They appear here automatically when a team member submits their device details.
           </p>
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card p-12 flex flex-col items-center gap-3 text-center">
+          <Search className="w-10 h-10 text-muted-foreground opacity-30" />
+          <p className="font-bold text-muted-foreground">No logs match your search</p>
+          <p className="text-sm text-muted-foreground">
+            Nothing {searchMode === "team" ? "from a team" : searchMode === "player" ? "from a player" : ""} matching “
+            {search.trim()}”.
+          </p>
+          <button
+            onClick={() => setSearch("")}
+            className="mt-1 rounded-lg border border-border px-4 py-2 text-xs font-bold uppercase tracking-wide hover:bg-muted transition-colors"
+          >
+            Clear search
+          </button>
         </div>
       ) : (
 <div className="overflow-x-auto rounded-xl border border-border bg-card">
@@ -146,7 +267,7 @@ export default function AdminRegistrationLogsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {items.map((log) => {
+              {filteredItems.map((log) => {
                 const shotUrl = storageUrl(log.screenshotPath);
                 return (
                   <tr key={log.id} className="hover:bg-muted/40 transition-colors align-middle">
@@ -155,7 +276,7 @@ export default function AdminRegistrationLogsPage() {
                       <div className="text-xs text-muted-foreground">ID: {log.userId}</div>
                     </td>
                     <td className="px-4 py-3">{log.deviceName || "—"}</td>
-                    <td className="px-4 py-3">{log.teamName || "—"}</td>
+                    <td className="px-4 py-3">{log.teamName || log.playerTeamName || "—"}</td>
                     <td className="px-4 py-3 font-mono text-xs">{log.serialNumber}</td>
                     <td className="px-4 py-3">
                       {shotUrl ? (
@@ -208,7 +329,7 @@ export default function AdminRegistrationLogsPage() {
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-black uppercase tracking-tight">Edit Log</h2>
             <p className="text-xs text-muted-foreground mt-1">
-              {editLog.userName} · {editLog.teamName ?? "No team"}
+              {editLog.userName} · {editLog.teamName || editLog.playerTeamName || "No team"}
             </p>
             <form onSubmit={saveEdit} className="mt-5 space-y-4">
               <label className="block">
@@ -278,7 +399,7 @@ function ViewModal({ log, onClose }: { log: RegLog; onClose: () => void }) {
 
         <dl className="mt-5 space-y-3 text-sm">
           <Row label="Device Name" value={log.deviceName} />
-          <Row label="Team" value={log.teamName ?? "—"} />
+          <Row label="Team" value={log.teamName || log.playerTeamName || "—"} />
           <Row label="Serial Number" value={log.serialNumber} mono />
           <Row label="Submitted" value={new Date(log.submittedAt).toLocaleString()} />
         </dl>
