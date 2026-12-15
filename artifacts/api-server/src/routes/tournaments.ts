@@ -115,12 +115,16 @@ router.post("/tournaments", async (req, res) => {
     body.data.startDate ??
     (status === "active" || status === "completed" ? new Date().toISOString().slice(0, 10) : undefined);
 
+  // A clan tournament is ALWAYS a team competition — force the canonical type so
+  // the statistics engine and rankings recognise its fixtures.
+  const clanFlag = body.data.isClanTournament ?? false;
   const [tournament] = await db.insert(tournamentsTable).values({
     ...body.data,
+    ...(clanFlag ? { tournamentType: "team" as const } : {}),
     startDate,
     status,
     teamCount: body.data.teamCount ?? undefined,
-    isClanTournament: body.data.isClanTournament ?? false,
+    isClanTournament: clanFlag,
     createdBy: req.session.userId,
   }).returning();
   await db.insert(tournamentAdminsTable).values({
@@ -1139,7 +1143,7 @@ router.get("/tournaments/:id/registration-status", async (req, res) => {
     .from(clanRegistrationsTable)
     .where(
       and(
-        eq(clanRegistrationsTable.tournamentId, id),
+        eq(tournamentParticipantsTable.tournamentId, id),
         eq(clanRegistrationsTable.teamId, player.teamId),
       ),
     )
