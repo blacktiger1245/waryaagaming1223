@@ -1133,7 +1133,7 @@ function TeamRankingsPanel({ teams, loading, seasons = [] }: { teams: TeamRankRo
 
                     {/* Points */}
                     <td className="px-3 py-4 text-center">
-                      <span className="text-sm font-black text-white">{t.points.toFixed ? t.points.toFixed(2) : t.points}</span>
+                      <span className="text-sm font-black text-white">{Math.round(t.points)}</span>
                     </td>
 
                     {/* Recent Form */}
