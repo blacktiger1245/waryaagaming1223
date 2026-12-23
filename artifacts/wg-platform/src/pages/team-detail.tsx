@@ -1697,7 +1697,7 @@ export default function TeamDetailPage() {
                       emptyHint={
                         teamTournamentRows.length > 0
                           ? `${team.name} takes part in ${teamTournamentRows.length === 1 ? "a tournament" : `${teamTournamentRows.length} tournaments`} (${teamTournamentRows.map((t) => t.name ?? `Tournament ${t.id}`).join(" · ")}). Fixtures appear here as soon as the matches are drawn.`
-                          : "Fixtures appear here once the clan joins a tournament"
+                          : "Scheduled matches will appear here once the clan is added to a tournament"
                       }
                     />
                   </>
@@ -1879,7 +1879,8 @@ export default function TeamDetailPage() {
                   <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
                     <h3 className="text-lg font-black mb-4">Detailed Statistics</h3>
                     <div className="grid grid-cols-2 gap-x-12 gap-y-4">
-                      {{ label: "Total Wins",      value: wins },
+                      {{
+                        { label: "Total Wins",      value: wins },
                         { label: "Total Draws",     value: draws },
                         { label: "Total Losses",    value: losses },
                         { label: "Goals For",       value: goalsFor },
