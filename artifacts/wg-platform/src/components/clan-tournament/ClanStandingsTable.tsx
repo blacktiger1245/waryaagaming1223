@@ -6,6 +6,8 @@
  */
 import type { ReactNode } from "react";
 import { Trophy } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { ClanBadge } from "./ClanBadge";
 import { FormBadges } from "./FormBadges";
 import { clanCard, clanGradient, clanTheme, podiumFor } from "./theme";
@@ -28,8 +30,15 @@ function signed(value: number): string {
 }
 
 export function ClanStandingsTable({ standings, title, action }: ClanStandingsTableProps) {
+  // "Download PNG" — rasterise the full standings card; the capture widens to
+  // the table's full (min-w) width so no column is ever cut off.
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-${title}`,
+    backgroundColor: clanTheme.bg,
+  });
+
   return (
-    <section className={clanCard}>
+    <section ref={exportRef} className={clanCard}>
       <header
         className="flex items-center justify-between gap-3 border-b px-4 py-3"
         style={{ borderColor: clanTheme.border }}
@@ -44,7 +53,10 @@ export function ClanStandingsTable({ standings, title, action }: ClanStandingsTa
           </span>
           <h2 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-white">{title}</h2>
         </div>
-        {action}
+        <div className="flex shrink-0 items-center gap-2">
+          {action}
+          <PngDownloadButton onDownload={exportPng} downloading={downloading} />
+        </div>
       </header>
 
       <div className="overflow-x-auto">

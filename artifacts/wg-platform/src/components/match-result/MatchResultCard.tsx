@@ -1,4 +1,6 @@
 import { BadgeCheck, ChevronRight, Crown, Medal, Star, Swords } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { cn } from "@/lib/utils";
 import { cardShadow, goldCta, goldHairline, heroGradient, mr, panelGradient } from "./theme";
 import type { MatchResultData, MatchResultDuel, MatchResultTeam } from "./types";
@@ -153,8 +155,16 @@ export function MatchResultCard({ data, onOpenMotm, crestShape, className }: Mat
   // the caller explicitly asks for squared clan crests.
   const shape = crestShape ?? (individualScores.length <= 1 ? "circle" : "square");
 
+  // "Download PNG" — rasterise the full result card (scoreboard + duels + MOTM).
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-match-report-${data.tournamentName}-match-${data.matchNumber}`,
+    backgroundColor: "#0D0D0D",
+    minWidth: 640,
+  });
+
   return (
     <section
+      ref={exportRef}
       className={cn("w-full overflow-hidden rounded-3xl border border-[#FF9900]/25", className)}
       style={{ background: panelGradient, boxShadow: cardShadow }}
     >
@@ -170,11 +180,14 @@ export function MatchResultCard({ data, onOpenMotm, crestShape, className }: Mat
             {data.round} · Match {data.matchNumber}
           </p>
         </div>
-        {verified && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[9px] font-black uppercase tracking-[0.18em] text-emerald-400">
-            <BadgeCheck className="h-3.5 w-3.5" /> Verified Result
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {verified && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-[9px] font-black uppercase tracking-[0.18em] text-emerald-400">
+              <BadgeCheck className="h-3.5 w-3.5" /> Verified Result
+            </span>
+          )}
+          <PngDownloadButton variant="gold" onDownload={exportPng} downloading={downloading} />
+        </div>
       </div>
 
       {/* ── Scoreboard ──────────────────────────────────────────────────────── */}
@@ -283,6 +296,3 @@ export function MatchResultCard({ data, onOpenMotm, crestShape, className }: Mat
 }
 
 export default MatchResultCard;
-
-
-

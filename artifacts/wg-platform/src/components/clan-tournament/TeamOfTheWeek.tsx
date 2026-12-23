@@ -12,6 +12,8 @@
  * placeholder or hardcoded names.
  */
 import { ChevronLeft, ChevronRight, Star } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { clanCard, clanGradient, clanTheme } from "./theme";
 import { PITCH_ROW_OF, type ClanWeekOption, type PitchPlayer } from "./types";
 
@@ -160,8 +162,14 @@ export function TeamOfTheWeek({
   const next = weekIndex >= 0 && weekIndex < weeks.length - 1 ? weeks[weekIndex + 1] : null;
   const navButton = "flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:opacity-35";
 
+  // "Download PNG" — rasterise the whole widget (header + pitch) as it stands.
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-team-of-the-week${label ? `-${label}` : ""}`,
+    backgroundColor: clanTheme.bg,
+  });
+
   return (
-    <section className={clanCard} data-testid="team-of-the-week">
+    <section ref={exportRef} className={clanCard} data-testid="team-of-the-week">
       <header
         className="flex items-center justify-between gap-2 border-b px-4 py-3"
         style={{ borderColor: clanTheme.border }}
@@ -187,58 +195,61 @@ export function TeamOfTheWeek({
           </div>
         </div>
 
-        {weeks.length > 1 ? (
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label="Previous week"
-              disabled={!previous}
-              onClick={() => previous && onRoundChange(previous.round)}
-              className={navButton}
-              style={{
-                background: clanTheme.surfaceAlt,
-                color: clanTheme.text,
-                border: `1px solid ${clanTheme.border}`,
-              }}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {weeks.length > 1 ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous week"
+                disabled={!previous}
+                onClick={() => previous && onRoundChange(previous.round)}
+                className={navButton}
+                style={{
+                  background: clanTheme.surfaceAlt,
+                  color: clanTheme.text,
+                  border: `1px solid ${clanTheme.border}`,
+                }}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
 
-            <select
-              aria-label="Tournament week"
-              value={activeRound ?? ""}
-              onChange={(e) => onRoundChange(Number(e.target.value))}
-              className="rounded-md px-2 py-1 text-[11px] font-bold outline-none"
-              style={{
-                background: clanTheme.surfaceAlt,
-                color: clanTheme.text,
-                border: `1px solid ${clanTheme.border}`,
-              }}
-            >
-              {weeks.map((week) => (
-                <option key={week.round} value={week.round}>
-                  {week.label}
-                  {week.isComplete ? " ✓" : ""}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="Tournament week"
+                value={activeRound ?? ""}
+                onChange={(e) => onRoundChange(Number(e.target.value))}
+                className="rounded-md px-2 py-1 text-[11px] font-bold outline-none"
+                style={{
+                  background: clanTheme.surfaceAlt,
+                  color: clanTheme.text,
+                  border: `1px solid ${clanTheme.border}`,
+                }}
+              >
+                {weeks.map((week) => (
+                  <option key={week.round} value={week.round}>
+                    {week.label}
+                    {week.isComplete ? " ✓" : ""}
+                  </option>
+                ))}
+              </select>
 
-            <button
-              type="button"
-              aria-label="Next week"
-              disabled={!next}
-              onClick={() => next && onRoundChange(next.round)}
-              className={navButton}
-              style={{
-                background: clanTheme.surfaceAlt,
-                color: clanTheme.text,
-                border: `1px solid ${clanTheme.border}`,
-              }}
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : null}
+              <button
+                type="button"
+                aria-label="Next week"
+                disabled={!next}
+                onClick={() => next && onRoundChange(next.round)}
+                className={navButton}
+                style={{
+                  background: clanTheme.surfaceAlt,
+                  color: clanTheme.text,
+                  border: `1px solid ${clanTheme.border}`,
+                }}
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
+          <PngDownloadButton onDownload={exportPng} downloading={downloading} />
+        </div>
       </header>
 
       <div className="p-3">
@@ -276,4 +287,3 @@ export function TeamOfTheWeek({
 }
 
 export default TeamOfTheWeek;
-

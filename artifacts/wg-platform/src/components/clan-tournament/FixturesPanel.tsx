@@ -11,6 +11,8 @@
  * `participant1Name`/`participant2Name` hold the clan names.
  */
 import { CalendarDays, ChevronRight, Radio } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { ClanBadge } from "./ClanBadge";
 import { clanCard, clanGradient, clanTheme } from "./theme";
 
@@ -197,8 +199,15 @@ export function FixturesPanel({
     return list;
   })();
 
+  // "Download PNG" — rasterise the fixtures list (header + every round group).
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-${title}`,
+    backgroundColor: clanTheme.bg,
+    minWidth: 640,
+  });
+
   return (
-    <section className={clanCard}>
+    <section ref={exportRef} className={clanCard}>
       <header
         className="flex items-center gap-2.5 border-b px-4 py-3"
         style={{ borderColor: clanTheme.border }}
@@ -211,12 +220,12 @@ export function FixturesPanel({
           <CalendarDays className="h-4 w-4 text-white" />
         </span>
         <h2 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-white">{title}</h2>
-        <span
-          className="clan-chip ml-auto shrink-0 px-2.5 py-1 text-[10px]"
-          style={{ color: clanTheme.muted }}
-        >
-          {matches.length} {matches.length === 1 ? "match" : "matches"}
-        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <span className="clan-chip px-2.5 py-1 text-[10px]" style={{ color: clanTheme.muted }}>
+            {matches.length} {matches.length === 1 ? "match" : "matches"}
+          </span>
+          <PngDownloadButton onDownload={exportPng} downloading={downloading} />
+        </div>
       </header>
 
       {rounds.map((group) => (

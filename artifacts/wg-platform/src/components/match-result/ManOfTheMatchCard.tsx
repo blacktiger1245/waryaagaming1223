@@ -1,4 +1,6 @@
 import { ArrowLeft, Crown, Flame, Shield, Swords, Target, TrendingUp } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { cn } from "@/lib/utils";
 import { cardShadow, goldCta, goldHairline, heroGradient, mvPortraitRing, panelGradient } from "./theme";
 import type { MatchResultData } from "./types";
@@ -96,8 +98,16 @@ export function ManOfTheMatchCard({ data, onBack, className }: ManOfTheMatchCard
   const rival = motm.duelVsPlayer;
   const { motmPct, rivalPct } = goalShare(motm);
 
+  // "Download PNG" — rasterise the whole MVP spotlight card as it stands.
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-mvp-${motm.name}-${data.tournamentName}`,
+    backgroundColor: "#0D0D0D",
+    minWidth: 640,
+  });
+
   return (
     <section
+      ref={exportRef}
       className={cn("w-full overflow-hidden rounded-3xl border border-[#FF9900]/25", className)}
       style={{ background: panelGradient, boxShadow: cardShadow }}
     >
@@ -112,6 +122,7 @@ export function ManOfTheMatchCard({ data, onBack, className }: ManOfTheMatchCard
           <span className="hidden text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500 sm:inline">
             {data.tournamentName} · {data.round}
           </span>
+          <PngDownloadButton variant="gold" onDownload={exportPng} downloading={downloading} />
           {onBack && (
             <button
               type="button"
@@ -256,6 +267,3 @@ export function ManOfTheMatchCard({ data, onBack, className }: ManOfTheMatchCard
 }
 
 export default ManOfTheMatchCard;
-
-
-

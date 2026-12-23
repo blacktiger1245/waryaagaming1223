@@ -11,6 +11,8 @@
  * disagree.
  */
 import { BarChart3 } from "lucide-react";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { usePngExport } from "@/lib/use-png-export";
 import { clanCard, clanGradient, clanTheme, podiumFor } from "./theme";
 import type { TopScorePlayer } from "./types";
 
@@ -64,8 +66,15 @@ function PlayerAvatar({ name, avatarUrl }: { name: string; avatarUrl: string | n
 }
 
 export function TopScoresTable({ players, title, isLoading }: TopScoresTableProps) {
+  // "Download PNG" — rasterise the full top-scores card; the capture widens to
+  // the table's full (min-w) width so no column is ever cut off.
+  const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
+    filename: `waryaa-${title}`,
+    backgroundColor: clanTheme.bg,
+  });
+
   return (
-    <section className={clanCard} data-testid="clan-top-scores">
+    <section ref={exportRef} className={clanCard} data-testid="clan-top-scores">
       <header
         className="flex items-center justify-between gap-3 border-b px-4 py-3"
         style={{ borderColor: clanTheme.border }}
@@ -80,9 +89,12 @@ export function TopScoresTable({ players, title, isLoading }: TopScoresTableProp
           </span>
           <h2 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-white">{title}</h2>
         </div>
-        <span className="clan-chip shrink-0 px-2.5 py-1 text-[10px]" style={{ color: clanTheme.muted }}>
-          {players.length} {players.length === 1 ? "player" : "players"}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="clan-chip px-2.5 py-1 text-[10px]" style={{ color: clanTheme.muted }}>
+            {players.length} {players.length === 1 ? "player" : "players"}
+          </span>
+          <PngDownloadButton onDownload={exportPng} downloading={downloading} />
+        </div>
       </header>
 
       <div className="overflow-x-auto">
@@ -178,4 +190,3 @@ export function TopScoresTable({ players, title, isLoading }: TopScoresTableProp
 }
 
 export default TopScoresTable;
-
