@@ -3,7 +3,7 @@ import { useParams, Link } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Shield, Users, Trophy, ArrowLeft, UserCircle2,
-  Star, Crown, TrendingUp, ChevronRight, Calendar, Swords,
+  Star, Crown, TrendingUp, ChevronRight, Calendar, Clock, Swords,
   UserPlus, UserMinus, RefreshCw, Search, X, Check, AlertTriangle, ArrowLeftRight,
   ArrowUp, ArrowDown, ArrowRight,
   MessageCircle, Lock, Send, Loader2,
@@ -31,10 +31,10 @@ import {
   ResponsiveContainer, Cell,
 } from "recharts";
 
-// ── types ──────────────────────────────────────────────────────────────
+// ── types ──────────────────────────────────────────────────────────────────────
 type TeamTab = "info" | "squad" | "fixtures" | "matches" | "stats" | "table" | "round" | "ranking" | "transfer" | "news" | "club-card" | "chat";
 
-// ── StatCard ───────────────────────────────────────────────────────────────
+// ── StatCard ───────────────────────────────────────────────────────────────────
 function StatCard({ label, value, accent }: { label: string; value: string | number; accent?: string }) {
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
@@ -44,7 +44,7 @@ function StatCard({ label, value, accent }: { label: string; value: string | num
   );
 }
 
-// ── StarRating ───────────────────────────────────────────────────────────────
+// ── StarRating ─────────────────────────────────────────────────────────────────
 function StarRating({ value, max = 5 }: { value: number; max?: number }) {
   return (
     <div className="flex items-center gap-0.5">
@@ -58,7 +58,7 @@ function StarRating({ value, max = 5 }: { value: number; max?: number }) {
   );
 }
 
-// ── StatCell ────────────────────────────────────────────────────────────────
+// ── StatCell ───────────────────────────────────────────────────────────────────
 function StatCell({ label, value, accent }: { label: string; value: string | number; accent?: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-0.5 px-5 py-3 border-r border-zinc-800 last:border-r-0">
@@ -78,7 +78,7 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-// ── DetailItem ───────────────────────────────────────────────────────────────
+// ── DetailItem ─────────────────────────────────────────────────────────────────
 function DetailItem({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="py-3 border-b border-zinc-800 last:border-b-0">
@@ -88,7 +88,7 @@ function DetailItem({ label, children }: { label: string; children: React.ReactN
   );
 }
 
-// ── LeaderCard ────────────────────────────────────────────────────────────────
+// ── LeaderCard ─────────────────────────────────────────────────────────────────
 function LeaderCard({
   role, name, avatarUrl, icon,
 }: { role: string; name: string; avatarUrl?: string | null; icon?: React.ReactNode }) {
@@ -110,7 +110,7 @@ function LeaderCard({
   );
 }
 
-// ── PlayerCard ────────────────────────────────────────────────────────────────
+// ── PlayerCard ─────────────────────────────────────────────────────────────────
 function PlayerCard({ member, isCaptain }: { member: any; isCaptain: boolean }) {
   return (
     <Link href={`/players/${member.id}`}>
@@ -364,7 +364,7 @@ function MatchPlayerGamesDialog({
     onError: (err: Error) => toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
-  // ── Substitutions (President/Coach) ──────────────────────────────────────
+  // ── Substitutions (President/Coach) ──────────────────────────────────────────
   // A substitution swaps one submitted line-up player (OUT) for a squad member
   // who is not in the line-up (IN). The API applies the swap to the per-match
   // roster (so the admin pairing screen always offers the current line-up) and
@@ -772,151 +772,7 @@ function MatchPlayerGamesDialog({
   );
 }
 
-// ── Round-grouped match list (Fixtures + Round tabs) ──────────────────────
-// Groups a clan's matches by tournament and then by round ("Round 1",
-// "Round 2", … or the round name the administrator set). EVERY match is listed
-// — scheduled, live and completed — so the clan profile keeps showing the full
-// draw (and its results) round by round. Clicking a match opens the
-// player-matchup dialog, where the President/Coach can add the line-up.
-function RoundGroupsView({
-  matches,
-  teamId,
-  teamName,
-  logoById,
-  onSelectMatch,
-  emptyTitle,
-  emptyHint,
-}: {
-  matches: any[];
-  teamId: number;
-  teamName: string;
-  logoById: Map<number, string | null>;
-  onSelectMatch: (match: any) => void;
-  emptyTitle: string;
-  emptyHint: string;
-}) {
-  const tournamentsMap = new Map<number, {
-    name: string;
-    rounds: Map<number, { label: string; matches: any[] }>;
-  }>();
-  for (const m of matches) {
-    const tid = m.tournamentId ?? 0;
-    const tname = m.tournamentName ?? (tid ? `Tournament ${tid}` : "Matches");
-    if (!tournamentsMap.has(tid)) tournamentsMap.set(tid, { name: tname, rounds: new Map() });
-    const t = tournamentsMap.get(tid)!;
-    const rnd = m.round ?? 1;
-    const label = m.roundName?.trim() ? m.roundName.trim() : `Round ${rnd}`;
-    if (!t.rounds.has(rnd)) t.rounds.set(rnd, { label, matches: [] });
-    t.rounds.get(rnd)!.matches.push(m);
-  }
-  const tournamentRounds = Array.from(tournamentsMap.entries()).map(([tid, t]) => ({
-    id: tid,
-    name: t.name,
-    rounds: Array.from(t.rounds.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([rn, r]) => ({ round: rn, label: r.label, matches: r.matches })),
-  }));
-
-  if (tournamentRounds.length === 0) {
-    return (
-      <div className="text-center py-24 border border-zinc-800 rounded-2xl">
-        <Trophy className="w-12 h-12 mx-auto opacity-20 mb-3" />
-        <p className="font-bold text-zinc-400">{emptyTitle}</p>
-        <p className="text-xs text-zinc-600 mt-1">{emptyHint}</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      {tournamentRounds.map((t) => (
-        <div key={t.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-          {/* Tournament header */}
-          <div className="px-5 py-4 border-b border-zinc-800 flex items-center gap-3">
-            <Trophy className="w-4 h-4 text-teal-400 flex-shrink-0" />
-            <h3 className="text-sm font-black text-zinc-200 truncate">{t.name}</h3>
-            <span className="ml-auto text-[10px] font-bold uppercase tracking-widest text-zinc-500 shrink-0">
-              {t.rounds.length} {t.rounds.length === 1 ? "round" : "rounds"}
-            </span>
-          </div>
-
-          {t.rounds.map((r) => (
-            <div key={r.round}>
-              {/* Round header — "Round 1", "Round 2", … */}
-              <div className="px-5 py-2 bg-zinc-950/60 border-b border-zinc-800/70 flex items-center gap-2">
-                <Swords className="w-3 h-3 text-zinc-600" />
-                <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">{r.label}</span>
-                <span className="h-px flex-1 bg-zinc-800" />
-                <span className="text-[10px] text-zinc-600 tabular-nums">{r.matches.length}</span>
-              </div>
-              {r.matches.map((m) => {
-                const isP1 = m.participant1Id === teamId;
-                const teamScore = isP1 ? m.participant1Score : m.participant2Score;
-                const oppScore = isP1 ? m.participant2Score : m.participant1Score;
-                const opponentName = isP1 ? (m.participant2Name ?? "TBD") : (m.participant1Name ?? "TBD");
-                const oppId = isP1 ? m.participant2Id : m.participant1Id;
-                const finished = m.status === "completed";
-                const liveNow = m.status === "live";
-                const won = finished && (m.winnerId != null
-                  ? m.winnerId === teamId
-                  : teamScore != null && oppScore != null && teamScore > oppScore);
-                const lost = finished && (m.winnerId != null
-                  ? m.winnerId !== teamId
-                  : teamScore != null && oppScore != null && teamScore < oppScore);
-                const when = m.scheduledAt ? new Date(m.scheduledAt) : null;
-
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onSelectMatch(m)}
-                    data-testid={`fixture-card-${m.id}`}
-                    className="w-full flex items-center gap-3 px-5 py-3 border-b border-zinc-800/60 last:border-0 text-left hover:bg-zinc-800/40 transition-colors group"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                      <span className={`text-sm font-black truncate ${won ? "text-emerald-400" : lost ? "text-zinc-500" : "text-white"}`}>
-                        {teamName}
-                      </span>
-                      {logoById.get(teamId) ? (
-                        <img src={logoById.get(teamId)!} alt={teamName} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
-                      ) : null}
-                    </div>
-
-                    <div className="shrink-0 text-center min-w-[64px]">
-                      {finished || liveNow ? (
-                        <span className="font-mono font-black text-sm tabular-nums text-white">
-                          {teamScore ?? 0} – {oppScore ?? 0}
-                        </span>
-                      ) : (
-                        <span className="text-xs font-black text-zinc-500">vs</span>
-                      )}
-                      <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-0.5">
-                        {liveNow ? "Live" : finished ? "FT" : when ? when.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "TBD"}
-                      </p>
-                    </div>
-
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      {logoById.get(Number(oppId)) ? (
-                        <img src={logoById.get(Number(oppId))!} alt={opponentName} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
-                      ) : null}
-                      <span className={`text-sm font-black truncate ${lost ? "text-emerald-400" : won ? "text-zinc-500" : "text-teal-400"}`}>
-                        {opponentName}
-                      </span>
-                    </div>
-
-                    <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-teal-400 transition-colors shrink-0" />
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ── Main ───────────────────────────────────────────────────────────────────
+// ── Main ───────────────────────────────────────────────────────────────────────
 export default function TeamDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Number(params.id);
@@ -983,9 +839,8 @@ export default function TeamDetailPage() {
     } finally { setDeletingId(null); }
   }
 
-  // Team fixtures — EVERY match drawn for the clan (scheduled, live AND
-  // completed). The Fixtures tab groups these by round; the Round tab merges
-  // them with the completed match history (deduplicated) the same way.
+  // Team fixtures (upcoming scheduled matches) — also used by the Round tab,
+  // which lists every round match the clan will play.
   const { data: teamFixtures = [], isLoading: fixturesLoading } = useQuery<any[]>({
     queryKey: ["team-fixtures", id],
     queryFn: async () => {
@@ -1144,7 +999,7 @@ export default function TeamDetailPage() {
     } finally { setNewsPosting(false); }
   }
 
-  // ── Team management state ───────────────────────────────────────────────
+  // ── Team management state ───────────────────────────────────────────────────
   const isPresident = !!user && user.id === (team as any)?.presidentId;
   const isCoach =
     !!user &&
@@ -1679,28 +1534,92 @@ export default function TeamDetailPage() {
                       <div className="h-6 bg-zinc-800 rounded w-2/3" />
                     </div>
                   ))
-                ) : (
-                  <>
-                    {teamFixtures.length > 0 && (
-                      <p className="text-xs text-zinc-500">
-                        Every match {team.name} has been drawn for — scheduled, live and completed — grouped by
-                        round. Tap one for the player matchups.
-                      </p>
+                ) : teamFixtures.length === 0 ? (
+                  <div className="text-center py-24 border border-zinc-800 rounded-2xl">
+                    <Calendar className="w-12 h-12 mx-auto opacity-20 mb-3" />
+                    <p className="font-bold text-zinc-400">No upcoming fixtures</p>
+                    {teamTournamentRows.length > 0 ? (
+                      <>
+                        <p className="text-xs text-zinc-600 mt-1">
+                          {team.name} takes part in {teamTournamentRows.length === 1 ? "a tournament" : `${teamTournamentRows.length} tournaments`}
+                        </p>
+                        <p className="text-xs font-bold text-teal-400 mt-2">
+                          {teamTournamentRows.map((t) => t.name ?? `Tournament ${t.id}`).join(" · ")}
+                        </p>
+                        <p className="text-xs text-zinc-600 mt-1">Fixtures appear here as soon as the matches are drawn.</p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-zinc-600 mt-1">Scheduled matches will appear here once the clan is added to a tournament</p>
                     )}
-                    <RoundGroupsView
-                      matches={teamFixtures}
-                      teamId={id}
-                      teamName={team.name}
-                      logoById={logoById}
-                      onSelectMatch={setSelectedMatch}
-                      emptyTitle="No fixtures scheduled yet"
-                      emptyHint={
-                        teamTournamentRows.length > 0
-                          ? `${team.name} takes part in ${teamTournamentRows.length === 1 ? "a tournament" : `${teamTournamentRows.length} tournaments`} (${teamTournamentRows.map((t) => t.name ?? `Tournament ${t.id}`).join(" · ")}). Fixtures appear here as soon as the matches are drawn.`
-                          : "Scheduled matches will appear here once the clan is added to a tournament"
-                      }
-                    />
-                  </>
+                  </div>
+                ) : (
+                  teamFixtures.map((fixture: any) => {
+                    const isP1 = fixture.participant1Id === id;
+                    const opponentName = isP1 ? (fixture.participant2Name ?? "TBD") : (fixture.participant1Name ?? "TBD");
+                    const scheduledDate = fixture.scheduledAt ? new Date(fixture.scheduledAt) : null;
+                    return (
+                      <motion.div
+                        key={fixture.id}
+                        whileHover={{ x: 3 }}
+                        className="bg-zinc-900 border border-zinc-800 hover:border-teal-500/40 rounded-2xl p-5 cursor-pointer transition-colors group"
+                        onClick={() => setSelectedMatch(fixture)}
+                        data-testid={`fixture-card-${fixture.id}`}
+                      >
+                          <div className="flex items-center justify-between gap-4">
+                            <div className="flex-1 min-w-0">
+                              {/* Tournament + round label */}
+                              <div className="flex items-center gap-2 mb-2">
+                                <Trophy className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                                <span className="text-xs font-bold text-zinc-500 truncate">
+                                  {fixture.tournamentName ?? "Tournament"}{fixture.roundName ? ` · ${fixture.roundName}` : fixture.round ? ` · Round ${fixture.round}` : ""}
+                                </span>
+                                {fixture.status === "live" && (
+                                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 border border-red-500/40 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-red-400">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" /> Live
+                                  </span>
+                                )}
+                              </div>
+                              {/* Match-up */}
+                              <div className="flex items-center gap-3">
+                                {logoById.get(id) ? (
+                                  <img src={logoById.get(id)!} alt={team.name} className="w-7 h-7 rounded-full object-cover border border-zinc-700 shrink-0" />
+                                ) : null}
+                                <span className="text-base font-black text-white truncate">{team.name}</span>
+                                {fixture.participant1Score != null && fixture.participant2Score != null ? (
+                                  <span className="font-mono text-sm font-black tabular-nums text-white flex-shrink-0">
+                                    {isP1 ? fixture.participant1Score : fixture.participant2Score}
+                                    <span className="text-zinc-500 mx-0.5">–</span>
+                                    {isP1 ? fixture.participant2Score : fixture.participant1Score}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-black text-zinc-500 flex-shrink-0">vs</span>
+                                )}
+                                <span className="text-base font-black text-teal-400 truncate">{opponentName}</span>
+                                {logoById.get(Number(isP1 ? fixture.participant2Id : fixture.participant1Id)) ? (
+                                  <img
+                                    src={logoById.get(Number(isP1 ? fixture.participant2Id : fixture.participant1Id))!}
+                                    alt={opponentName}
+                                    className="w-7 h-7 rounded-full object-cover border border-zinc-700 shrink-0"
+                                  />
+                                ) : null}
+                              </div>
+                              {/* Date/time */}
+                              {scheduledDate && (
+                                <div className="flex items-center gap-1.5 mt-2">
+                                  <Clock className="w-3 h-3 text-zinc-600" />
+                                  <span className="text-xs text-zinc-500">
+                                    {scheduledDate.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+                                    {" · "}
+                                    {scheduledDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-teal-400 transition-colors flex-shrink-0" />
+                          </div>
+                        </motion.div>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1879,7 +1798,7 @@ export default function TeamDetailPage() {
                   <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
                     <h3 className="text-lg font-black mb-4">Detailed Statistics</h3>
                     <div className="grid grid-cols-2 gap-x-12 gap-y-4">
-                      {{
+                      {[
                         { label: "Total Wins",      value: wins },
                         { label: "Total Draws",     value: draws },
                         { label: "Total Losses",    value: losses },
@@ -1898,7 +1817,7 @@ export default function TeamDetailPage() {
                   {/* Squad Overview */}
                   <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
                     <h3 className="text-lg font-black mb-4">Squad Overview</h3>
-                    {{
+                    {[
                       { label: "Total Players",         value: team.memberCount ?? 0 },
                       { label: "Iconic Players",         value: iconicPlayers },
                       { label: "Banned Players",         value: 0 },
@@ -1999,7 +1918,7 @@ export default function TeamDetailPage() {
                             <table className="w-full text-sm min-w-[520px]">
                               <thead>
                                 <tr className="border-b border-zinc-800">
-                                  {{"#", "Club", "MP", "W", "D", "L", "GF", "GA", "GD", "Pts"].map((h) => (
+                                  {["#", "Club", "MP", "W", "D", "L", "GF", "GA", "GD", "Pts"].map((h) => (
                                     <th key={h} className={`px-3 py-3 text-[10px] font-bold uppercase tracking-widest text-zinc-500 ${h === "#" || h === "Club" ? "text-left" : "text-center"}`}>{h}</th>
                                   ))}
                                 </tr>
@@ -2066,36 +1985,140 @@ export default function TeamDetailPage() {
             })()}
 
             {/* ── ROUND ── */}
-            {activeTab === "round" && (
-              fixturesLoading || matchesLoading ? (
-                <div className="space-y-3">
-                  {Array.from({ length: 2 }).map((_, i) => (
-                    <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-2xl h-40 animate-pulse" />
+            {activeTab === "round" && (() => {
+              // Every match of this clan — played results plus the scheduled
+              // fixtures it will still play — grouped by tournament and then by
+              // round ("Round 1", "Round 2", …). Each match opens the match
+              // dialog, where the President/Coach can add the line-up.
+              const everything: any[] = [...teamFixtures, ...teamMatches];
+              const tournamentsMap = new Map<number, {
+                name: string;
+                rounds: Map<number, { label: string; matches: any[] }>;
+              }>();
+              for (const m of everything) {
+                const tid = m.tournamentId ?? 0;
+                const tname = m.tournamentName ?? (tid ? `Tournament ${tid}` : "Matches");
+                if (!tournamentsMap.has(tid)) tournamentsMap.set(tid, { name: tname, rounds: new Map() });
+                const t = tournamentsMap.get(tid)!;
+                const rnd = m.round ?? 1;
+                const label = m.roundName?.trim() ? m.roundName.trim() : `Round ${rnd}`;
+                if (!t.rounds.has(rnd)) t.rounds.set(rnd, { label, matches: [] });
+                t.rounds.get(rnd)!.matches.push(m);
+              }
+              const tournamentRounds = Array.from(tournamentsMap.entries()).map(([tid, t]) => ({
+                id: tid,
+                name: t.name,
+                rounds: Array.from(t.rounds.entries())
+                  .sort((a, b) => a[0] - b[0])
+                  .map(([rn, r]) => ({ round: rn, label: r.label, matches: r.matches })),
+              }));
+
+              if (fixturesLoading || matchesLoading) {
+                return (
+                  <div className="space-y-3">
+                    {Array.from({ length: 2 }).map((_, i) => (
+                      <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-2xl h-40 animate-pulse" />
+                    ))}
+                  </div>
+                );
+              }
+
+              if (tournamentRounds.length === 0) {
+                return (
+                  <div className="text-center py-24 border border-zinc-800 rounded-2xl">
+                    <Trophy className="w-12 h-12 mx-auto opacity-20 mb-3" />
+                    <p className="font-bold text-zinc-400">No rounds yet</p>
+                    <p className="text-xs text-zinc-600 mt-1">Round-by-round matches will appear here once the clan joins a tournament</p>
+                  </div>
+                );
+              }
+              return (
+                <div className="space-y-6">
+                  {tournamentRounds.map((t) => (
+                    <div key={t.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+                      {/* Tournament header */}
+                      <div className="px-5 py-4 border-b border-zinc-800 flex items-center gap-3">
+                        <Trophy className="w-4 h-4 text-teal-400 flex-shrink-0" />
+                        <h3 className="text-sm font-black text-zinc-200 truncate">{t.name}</h3>
+                        <span className="ml-auto text-[10px] font-bold uppercase tracking-widest text-zinc-500 shrink-0">
+                          {t.rounds.length} {t.rounds.length === 1 ? "round" : "rounds"}
+                        </span>
+                      </div>
+
+                      {t.rounds.map((r) => (
+                        <div key={r.round}>
+                          {/* Round header — "Round 1", "Round 2", … */}
+                          <div className="px-5 py-2 bg-zinc-950/60 border-b border-zinc-800/70 flex items-center gap-2">
+                            <Swords className="w-3 h-3 text-zinc-600" />
+                            <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">{r.label}</span>
+                            <span className="h-px flex-1 bg-zinc-800" />
+                            <span className="text-[10px] text-zinc-600 tabular-nums">{r.matches.length}</span>
+                          </div>
+                          {r.matches.map((m) => {
+                            const isP1 = m.participant1Id === id;
+                            const teamScore = isP1 ? m.participant1Score : m.participant2Score;
+                            const oppScore = isP1 ? m.participant2Score : m.participant1Score;
+                            const opponentName = isP1 ? (m.participant2Name ?? "TBD") : (m.participant1Name ?? "TBD");
+                            const oppId = isP1 ? m.participant2Id : m.participant1Id;
+                            const finished = m.status === "completed";
+                            const liveNow = m.status === "live";
+                            const won = finished && (m.winnerId != null
+                              ? m.winnerId === id
+                              : teamScore != null && oppScore != null && teamScore > oppScore);
+                            const lost = finished && (m.winnerId != null
+                              ? m.winnerId !== id
+                              : teamScore != null && oppScore != null && teamScore < oppScore);
+                            const when = m.scheduledAt ? new Date(m.scheduledAt) : null;
+
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setSelectedMatch(m)}
+                                className="w-full flex items-center gap-3 px-5 py-3 border-b border-zinc-800/60 last:border-0 text-left hover:bg-zinc-800/40 transition-colors group"
+                              >
+                                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                                  <span className={`text-sm font-black truncate ${won ? "text-emerald-400" : lost ? "text-zinc-500" : "text-white"}`}>
+                                    {team.name}
+                                  </span>
+                                  {logoById.get(id) ? (
+                                    <img src={logoById.get(id)!} alt={team.name} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
+                                  ) : null}
+                                </div>
+
+                                <div className="shrink-0 text-center min-w-[64px]">
+                                  {finished || liveNow ? (
+                                    <span className="font-mono font-black text-sm tabular-nums text-white">
+                                      {teamScore ?? 0} – {oppScore ?? 0}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-black text-zinc-500">vs</span>
+                                  )}
+                                  <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-600 mt-0.5">
+                                    {liveNow ? "Live" : finished ? "FT" : when ? when.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "TBD"}
+                                  </p>
+                                </div>
+
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  {logoById.get(Number(oppId)) ? (
+                                    <img src={logoById.get(Number(oppId))!} alt={opponentName} className="w-6 h-6 rounded-full object-cover border border-zinc-700 shrink-0" />
+                                  ) : null}
+                                  <span className={`text-sm font-black truncate ${lost ? "text-emerald-400" : won ? "text-zinc-500" : "text-teal-400"}`}>
+                                    {opponentName}
+                                  </span>
+                                </div>
+
+                                <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-teal-400 transition-colors shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
                   ))}
                 </div>
-              ) : (
-                <RoundGroupsView
-                  matches={(() => {
-                    // /fixtures now carries scheduled, live AND completed
-                    // matches; merge with the match history and drop duplicates
-                    // so nothing appears twice.
-                    const seen = new Set<number>();
-                    return [...teamFixtures, ...teamMatches].filter((m: any) => {
-                      const key = Number(m.id);
-                      if (seen.has(key)) return false;
-                      seen.add(key);
-                      return true;
-                    });
-                  })()}
-                  teamId={id}
-                  teamName={team.name}
-                  logoById={logoById}
-                  onSelectMatch={setSelectedMatch}
-                  emptyTitle="No rounds yet"
-                  emptyHint="Round-by-round matches will appear here once the clan joins a tournament"
-                />
-              )
-            )}
+              );
+            })()}
 
             {/* ── RANKING ── */}
             {activeTab === "ranking" && (() => {
@@ -2208,7 +2231,7 @@ export default function TeamDetailPage() {
                     </div>
                   )}
 
-                  {/* ── Coach: Add Player ─────────────────────────── */}
+                  {/* ── Coach: Add Player ─────────────────────────────────── */}
                   {isCoach && (
                     <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
                       <div className="flex items-center justify-between mb-4">
@@ -2302,7 +2325,7 @@ export default function TeamDetailPage() {
                     />
                   )}
 
-                  {/* ── Roster management (coach actions) ─────────────── */}
+                  {/* ── Roster management (coach actions) ─────────────────── */}
                   <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
                     <div className="px-5 py-3.5 border-b border-zinc-800">
                       <h3 className="text-sm font-black uppercase tracking-widest text-zinc-300">Squad Roster</h3>
@@ -2537,7 +2560,7 @@ export default function TeamDetailPage() {
   );
 }
 
-// ── Team chat: only team members can read/write ───────────────────────────
+// ── Team chat: only team members can read/write ───────────────────────────────
 function TeamChat({ teamId }: { teamId: number }) {
   const { isLoggedIn } = useAuth();
   const { toast } = useToast();
