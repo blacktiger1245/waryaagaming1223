@@ -36,6 +36,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { apiUrl, storageUrl } from "@/lib/api";
 import { ResultSubmission } from "@/components/result-submission";
+import { PngDownloadButton } from "@/components/png-download-button";
+import { exportNodePng } from "@/lib/use-png-export";
 import {
   MatchResultMOTM,
   buildMatchResultData,
@@ -123,7 +125,7 @@ export function ClanMatchDialog({
     return null;
   }, [ledTeams, match.participant1Id, match.participant2Id]);
 
-  // ── Line-up (per match) ─────────────────────────────────────────────────────
+  // ── Line-up (per match) ─────────────────────────────────────────────────
   const [pickerOpen, setPickerOpen] = useState(false);
   const [lineupSel, setLineupSel] = useState<number[] | null>(null);
   const lineupQuery = useQuery<LineupResponse>({
@@ -174,7 +176,7 @@ export function ClanMatchDialog({
       toast({ title: "Could not save", description: err.message, variant: "destructive" }),
   });
 
-  // ── Player-vs-player matchups ───────────────────────────────────────────────
+  // ── Player-vs-player matchups ───────────────────────────────────────────
   const gamesQuery = useQuery<PlayerGameRow[]>({
     queryKey: ["match-player-games", match.id],
     queryFn: async () => {
@@ -189,7 +191,7 @@ export function ClanMatchDialog({
   const awayWins = playedGames.filter((g) => Number(g.awayScore) > Number(g.homeScore)).length;
   const [openGameId, setOpenGameId] = useState<number | null>(null);
 
-  // ── Match Report & MVP ──────────────────────────────────────────────────────
+  // ── Match Report & MVP ──────────────────────────────────────────────────
   const [reportOpen, setReportOpen] = useState(false);
   const report = useMemo<MatchResultData | null>(() => {
     if (match.participant1Score == null || match.participant2Score == null) return null;
@@ -221,7 +223,7 @@ export function ClanMatchDialog({
     return built ? { ...built, verified: done } : null;
   }, [match, games, allTeams, done]);
 
-  // ── Go Live (screen-share broadcast) ────────────────────────────────────────
+  // ── Go Live (screen-share broadcast) ────────────────────────────────────
   const [liveHandle, setLiveHandle] = useState<PublishHandle | null>(null);
   const [liveStatus, setLiveStatus] = useState<"idle" | "starting" | "live" | "error">("idle");
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -302,7 +304,7 @@ export function ClanMatchDialog({
     }
   }
 
-  // ── Presentation helpers ────────────────────────────────────────────────────
+  // ── Presentation helpers ────────────────────────────────────────────────
   const whenLabel = (() => {
     if (!match.scheduledAt) return "TBC";
     const parsed = new Date(match.scheduledAt);
@@ -322,10 +324,32 @@ export function ClanMatchDialog({
       ? { label: "Live", color: clanTheme.loss }
       : { label: "Scheduled", color: clanTheme.accentAlt };
 
+  // ── "Download PNG" — the whole match centre as it stands: the tournament ·
+  // round header, the team-vs-team scoreboard, the line-up, the opened Match
+  // Report & MVP card and every player-vs-player matchup. The dialog body is a
+  // max-height scroll box, so the capture unclips it to export the full content.
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  async function downloadMatchCentre() {
+    const node = contentRef.current;
+    if (!node || downloading) return;
+    setDownloading(true);
+    try {
+      await exportNodePng(node, {
+        filename: `waryaa-clan-match-${match.homeName}-vs-${match.awayName}-${match.id}`,
+        backgroundColor: clanTheme.surface,
+        unclip: true,
+      });
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-2xl gap-0 overflow-hidden p-0">
-        <div className="max-h-[92vh] overflow-y-auto">
+        <div ref={contentRef} className="max-h-[92vh] overflow-y-auto">
           {/* ── Header ── */}
           <div className="border-b px-5 py-4" style={{ borderColor: clanTheme.border }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -463,6 +487,8 @@ export function ClanMatchDialog({
                 <Crown className="h-3.5 w-3.5" /> {reportOpen ? "Hide Report" : "Match Report & MVP"}
               </button>
             )}
+
+            <PngDownloadButton onDownload={downloadMatchCentre} downloading={downloading} />
           </div>
 
           {liveError && (

@@ -10,9 +10,10 @@
  * Data comes from GET /api/tournaments/:id/matches; for team-format tournaments
  * `participant1Name`/`participant2Name` hold the clan names.
  */
+import { useRef, useState } from "react";
 import { CalendarDays, ChevronRight, Radio } from "lucide-react";
 import { PngDownloadButton } from "@/components/png-download-button";
-import { usePngExport } from "@/lib/use-png-export";
+import { exportNodePng, usePngExport } from "@/lib/use-png-export";
 import { ClanBadge } from "./ClanBadge";
 import { clanCard, clanGradient, clanTheme } from "./theme";
 
@@ -91,11 +92,18 @@ function FixtureRow({
   match,
   clanIndex,
   onSelect,
+  downloading = false,
+  onDownload,
 }: {
   match: FixtureMatch;
   clanIndex: Record<string, ClanLookupEntry>;
   onSelect?: (match: FixtureMatch) => void;
+  /** True while this row's PNG is being rendered. */
+  downloading?: boolean;
+  /** Downloads this team-vs-team row as a PNG (the row hands over its own node). */
+  onDownload?: (node: HTMLElement | null) => void;
 }) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const value = match.status.toLowerCase();
   const isLive = value === "live";
   const isFinished = value === "completed" || value === "finished";
@@ -109,6 +117,7 @@ function FixtureRow({
 
   return (
     <div
+      ref={rowRef}
       role={clickable ? "button" : undefined}
       tabIndex={clickable ? 0 : undefined}
       onClick={clickable ? () => onSelect(match) : undefined}
@@ -162,9 +171,21 @@ function FixtureRow({
         </span>
       </div>
 
-      {clickable && (
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: clanTheme.muted }} />
-      )}
+      <div className="flex items-center gap-1">
+        {/* The download control swallows the click so it never opens the match centre. */}
+        {onDownload && (
+          <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+            <PngDownloadButton
+              variant="icon"
+              downloading={downloading}
+              onDownload={() => onDownload(rowRef.current)}
+            />
+          </span>
+        )}
+        {clickable && (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: clanTheme.muted }} />
+        )}
+      </div>
     </div>
   );
 }
@@ -199,6 +220,21 @@ export function FixturesPanel({
     return list;
   })();
 
+  // ── Per-round & per-fixture "Download PNG" ──────────────────────────────────
+  const roundRefs = useRef(new Map<string, HTMLElement>());
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  /** Capture one part (a round group or a single team-vs-team row) as a PNG. */
+  async function downloadPart(key: string, node: HTMLElement | null, filename: string) {
+    if (!node || busyKey) return;
+    setBusyKey(key);
+    try {
+      await exportNodePng(node, { filename, backgroundColor: clanTheme.bg, minWidth: 640 });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   // "Download PNG" — rasterise the fixtures list (header + every round group).
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-${title}`,
@@ -229,7 +265,13 @@ export function FixturesPanel({
       </header>
 
       {rounds.map((group) => (
-        <div key={group.label}>
+        <div
+          key={group.label}
+          ref={(el) => {
+            if (el) roundRefs.current.set(group.label, el);
+            else roundRefs.current.delete(group.label);
+          }}
+        >
           <div
             className="flex items-center gap-2 px-4 py-2"
             style={{
@@ -246,10 +288,33 @@ export function FixturesPanel({
             <span className="text-[10px] tabular-nums" style={{ color: clanTheme.muted }}>
               {group.rows.length}
             </span>
+            <PngDownloadButton
+              downloading={busyKey === `round:${group.label}`}
+              onDownload={() =>
+                downloadPart(
+                  `round:${group.label}`,
+                  roundRefs.current.get(group.label) ?? null,
+                  `waryaa-${title}-${group.label}`,
+                )
+              }
+            />
           </div>
 
           {group.rows.map((match) => (
-            <FixtureRow key={match.id} match={match} clanIndex={clanIndex} onSelect={onSelectMatch} />
+            <FixtureRow
+              key={match.id}
+              match={match}
+              clanIndex={clanIndex}
+              onSelect={onSelectMatch}
+              downloading={busyKey === `match:${match.id}`}
+              onDownload={(node) =>
+                downloadPart(
+                  `match:${match.id}`,
+                  node,
+                  `waryaa-fixture-${match.homeName}-vs-${match.awayName}-${match.id}`,
+                )
+              }
+            />
           ))}
         </div>
       ))}
