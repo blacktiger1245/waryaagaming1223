@@ -15,7 +15,7 @@
  *      Canvas drawing cannot fail the way DOM cloning can, so the branding can
  *      never break an export.
  *
- * Themes: "clan" (indigo/cyan/violet) and "gold" (dark match-report gold).
+ * Themes: "clan" (navy esports cyan/purple/magenta) and "gold" (dark match-report gold).
  */
 import { toPng } from "html-to-image";
 import { saveImage, notifySaveOutcome } from "@/lib/save-image";
@@ -44,26 +44,26 @@ const WG_LOGO_SRC = `${import.meta.env.BASE_URL}waryaalogo-removebg-preview.png`
 
 const THEMES = {
   clan: {
-    bgTop: "#101736",
-    bgMid: "#070b1c",
-    bgBottom: "#0b1230",
-    accent: "#22d3ee",
-    title: "#f8fafc",
-    muted: "#93a2c9",
-    border: "rgba(148, 163, 255, 0.38)",
-    chipBorder: "rgba(34, 211, 238, 0.55)",
-    chipBg: "rgba(34, 211, 238, 0.12)",
+    bgTop: "#0B1433",
+    bgMid: "#050B24",
+    bgBottom: "#0B1433",
+    accent: "#00D9FF",
+    title: "#FFFFFF",
+    muted: "#A7B4D0",
+    border: "rgba(0, 217, 255, 0.5)",
+    chipBorder: "rgba(0, 217, 255, 0.65)",
+    chipBg: "rgba(0, 217, 255, 0.12)",
     hairline: [
-      "rgba(34, 211, 238, 0)",
-      "rgba(34, 211, 238, 0.9)",
-      "rgba(99, 102, 241, 0.9)",
-      "rgba(168, 85, 247, 0.9)",
-      "rgba(244, 114, 182, 0.7)",
-      "rgba(244, 114, 182, 0)",
+      "rgba(0, 217, 255, 0)",
+      "rgba(0, 217, 255, 0.95)",
+      "rgba(139, 53, 255, 0.95)",
+      "rgba(229, 43, 255, 0.85)",
+      "rgba(229, 43, 255, 0)",
     ],
-    glowA: "rgba(34, 211, 238, 0.16)",
-    glowB: "rgba(168, 85, 247, 0.22)",
-    footerLine: "rgba(148, 163, 255, 0.22)",
+    glowA: "rgba(0, 217, 255, 0.18)",
+    glowB: "rgba(139, 53, 255, 0.24)",
+    glowC: "rgba(229, 43, 255, 0.14)",
+    footerLine: "rgba(0, 217, 255, 0.28)",
   },
   gold: {
     bgTop: "#1c1c1c",
@@ -83,6 +83,7 @@ const THEMES = {
     ],
     glowA: "rgba(255, 153, 0, 0.16)",
     glowB: "rgba(255, 184, 0, 0.10)",
+    glowC: "rgba(255, 184, 0, 0.08)",
     footerLine: "rgba(255, 255, 255, 0.16)",
   },
 } as const;
@@ -291,6 +292,7 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
     };
     glow(-150, -160, 270, t.glowA);
     glow(POSTER_W + 170, totalH + 180, 290, t.glowB);
+    glow(POSTER_W * 0.55, totalH + 150, 260, t.glowC);
     ctx.restore();
 
     // Hairline under the masthead.
