@@ -39,7 +39,7 @@ export interface PosterExportOptions {
 const POSTER_W = 1080;
 const PAD_X = 48;
 const CONTENT_W = POSTER_W - PAD_X * 2;
-const MAX_CANVAS_PIXELS = 26_000_000;
+const MAX_CANVAS_PIXELS = 16_000_000;
 const WG_LOGO_SRC = `${import.meta.env.BASE_URL}waryaalogo-removebg-preview.png`;
 
 const THEMES = {
@@ -189,6 +189,8 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
   const originalOverflow = node.style.overflow;
   const originalMaxHeight = node.style.maxHeight;
   const originalHeight = node.style.height;
+  // The raw captured screenshot — kept for the plain-download fallback below.
+  let dataUrl = "";
 
   // Widen the node to the poster content width for the capture, so wide tables
   // and narrow phone layouts export at full size (restored right afterwards).
@@ -209,7 +211,6 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
 
     // ── Step 1: capture the live element exactly as it stands ──
     const capture = { pixelRatio: 2, cacheBust: true, filter: isExportableNode };
-    let dataUrl: string;
     try {
       dataUrl = await toPng(node, capture);
     } catch (err) {
@@ -258,11 +259,10 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
     const footerBaseline = footerLineY + 27;
     const totalH = Math.ceil(footerBaseline + 22);
 
-    // Render scale — drop to 1x when the poster would exceed canvas limits.
-    let scale = 2;
-    if (POSTER_W * totalH * scale * scale > MAX_CANVAS_PIXELS) {
-      scale = Math.max(1, Math.floor(Math.sqrt(MAX_CANVAS_PIXELS / (POSTER_W * totalH))));
-    }
+    // Render scale — fractional, so very tall exports (the unclipped match
+    // centre) always fit inside the browser canvas limits (iOS allows ~16.7M
+    // pixels; older devices much less).
+    const scale = Math.min(2, Math.sqrt(MAX_CANVAS_PIXELS / (POSTER_W * Math.max(totalH, 1))));
 
     const canvas = document.createElement("canvas");
     canvas.width = POSTER_W * scale;
@@ -366,9 +366,23 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
     notifySaveOutcome(await saveImage(blob, `${sanitizeFilename(options.filename)}.png`));
   } catch (err) {
     console.error("PNG poster export failed:", err);
+    // Never leave the visitor empty-handed: when the branded poster compose
+    // fails for any reason, deliver the plain captured screenshot — the exact
+    // behaviour that already worked before the poster upgrade.
+    if (dataUrl) {
+      try {
+        notifySaveOutcome(await saveImage(dataUrl, `${sanitizeFilename(options.filename)}.png`));
+        return;
+      } catch (fallbackErr) {
+        console.error("PNG fallback save failed:", fallbackErr);
+      }
+    }
     toast({
       title: "Export failed",
-      description: "Could not render this view as a PNG. Please try again.",
+      description:
+        err instanceof Error && err.message
+          ? `${err.message} — please try again.`
+          : "Could not render this view as a PNG. Please try again.",
       variant: "destructive",
     });
   } finally {
