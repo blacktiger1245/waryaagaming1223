@@ -191,7 +191,6 @@ export function TeamOfTheWeek({
   weeks,
   activeRound,
   onRoundChange,
-  isLoading,
 }: TeamOfTheWeekProps) {
   // Group the ranked eleven by the row their slot belongs to. A short week just
   // renders fewer rows — no filler players are ever added.
@@ -409,9 +408,9 @@ export function TeamOfTheWeek({
           </div>
         </div>
 
-        {/* ── Footer: branding · slogan · stats note ── */}
+        {/* ── Footer: branding · slogan ── */}
         <div className="px-4 pb-5 pt-4 sm:px-6">
-          <div className="totw-glass flex flex-col items-center gap-3 rounded-2xl px-4 py-4 text-center sm:flex-row sm:text-left">
+          <div className="totw-glass flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
             <span
               aria-hidden
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
@@ -423,20 +422,8 @@ export function TeamOfTheWeek({
             >
               <Gamepad2 className="h-5 w-5" style={{ color: TOTW.cyan }} />
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-black uppercase tracking-[0.2em] text-white">
-                Waryaa Gaming · <span style={{ color: TOTW.magenta }}>Stronger Together</span>
-              </p>
-              <p className="mt-1 text-[10px] leading-relaxed" style={{ color: TOTW.muted }}>
-                {players.length === 0
-                  ? isLoading
-                    ? "Loading this week's team…"
-                    : "No tournament statistics recorded for this week yet. The Team of the Week appears as soon as a clan fixture result is approved."
-                  : `Selected automatically from this week's tournament statistics — ranked #1 to #${players.length}.`}
-              </p>
-            </div>
             <span
-              className="shrink-0 text-[10px] font-black uppercase tracking-[0.26em]"
+              className="text-[10px] font-black uppercase tracking-[0.26em]"
               style={{ color: TOTW.cyan, textShadow: "0 0 14px rgba(0, 217, 255, 0.6)" }}
             >
               Play • Compete • Win
