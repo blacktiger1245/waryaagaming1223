@@ -162,10 +162,12 @@ export function TeamOfTheWeek({
   const next = weekIndex >= 0 && weekIndex < weeks.length - 1 ? weeks[weekIndex + 1] : null;
   const navButton = "flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:opacity-35";
 
-  // "Download PNG" — rasterise the whole widget (header + pitch) as it stands.
+  // "Download PNG" — render the whole widget inside a branded WARYAA poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-team-of-the-week${label ? `-${label}` : ""}`,
-    backgroundColor: clanTheme.bg,
+    title: "Team of the Week",
+    subtitle: label ? `${label}${isComplete ? " · week complete" : ""}` : "The best XI of the clan tournament",
+    theme: "clan",
   });
 
   return (

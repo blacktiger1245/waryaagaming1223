@@ -155,11 +155,12 @@ export function MatchResultCard({ data, onOpenMotm, crestShape, className }: Mat
   // the caller explicitly asks for squared clan crests.
   const shape = crestShape ?? (individualScores.length <= 1 ? "circle" : "square");
 
-  // "Download PNG" — rasterise the full result card (scoreboard + duels + MOTM).
+  // "Download PNG" — render the full result card inside the gold match poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-match-report-${data.tournamentName}-match-${data.matchNumber}`,
-    backgroundColor: "#0D0D0D",
-    minWidth: 640,
+    title: "Match Report",
+    subtitle: `${data.tournamentName} · ${data.round} · Match ${data.matchNumber}`,
+    theme: "gold",
   });
 
   return (
@@ -296,3 +297,5 @@ export function MatchResultCard({ data, onOpenMotm, crestShape, className }: Mat
 }
 
 export default MatchResultCard;
+
+

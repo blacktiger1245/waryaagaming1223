@@ -30,11 +30,12 @@ function signed(value: number): string {
 }
 
 export function ClanStandingsTable({ standings, title, action }: ClanStandingsTableProps) {
-  // "Download PNG" — rasterise the full standings card; the capture widens to
-  // the table's full (min-w) width so no column is ever cut off.
+  // "Download PNG" — render the full standings card inside a branded poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-${title}`,
-    backgroundColor: clanTheme.bg,
+    title: "Clan Standings",
+    subtitle: title.split(" — ")[1] || undefined,
+    theme: "clan",
   });
 
   return (

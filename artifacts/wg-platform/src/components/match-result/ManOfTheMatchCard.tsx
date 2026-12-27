@@ -98,11 +98,12 @@ export function ManOfTheMatchCard({ data, onBack, className }: ManOfTheMatchCard
   const rival = motm.duelVsPlayer;
   const { motmPct, rivalPct } = goalShare(motm);
 
-  // "Download PNG" — rasterise the whole MVP spotlight card as it stands.
+  // "Download PNG" — render the whole MVP spotlight inside the gold poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-mvp-${motm.name}-${data.tournamentName}`,
-    backgroundColor: "#0D0D0D",
-    minWidth: 640,
+    title: "Man of the Match",
+    subtitle: `${motm.name} · ${data.tournamentName} · ${data.round}`,
+    theme: "gold",
   });
 
   return (
@@ -267,3 +268,5 @@ export function ManOfTheMatchCard({ data, onBack, className }: ManOfTheMatchCard
 }
 
 export default ManOfTheMatchCard;
+
+

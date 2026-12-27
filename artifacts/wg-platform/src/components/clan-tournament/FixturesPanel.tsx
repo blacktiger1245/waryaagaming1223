@@ -13,7 +13,8 @@
 import { useRef, useState } from "react";
 import { CalendarDays, ChevronRight, Radio } from "lucide-react";
 import { PngDownloadButton } from "@/components/png-download-button";
-import { exportNodePng, usePngExport } from "@/lib/use-png-export";
+import { exportPosterPng } from "@/lib/poster-export";
+import { usePngExport } from "@/lib/use-png-export";
 import { ClanBadge } from "./ClanBadge";
 import { clanCard, clanGradient, clanTheme } from "./theme";
 
@@ -224,22 +225,27 @@ export function FixturesPanel({
   const roundRefs = useRef(new Map<string, HTMLElement>());
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  /** Capture one part (a round group or a single team-vs-team row) as a PNG. */
-  async function downloadPart(key: string, node: HTMLElement | null, filename: string) {
+  /** Capture one part (a round group or a single team-vs-team row) as a poster. */
+  async function downloadPart(
+    key: string,
+    node: HTMLElement | null,
+    part: { title: string; subtitle?: string; filename: string },
+  ) {
     if (!node || busyKey) return;
     setBusyKey(key);
     try {
-      await exportNodePng(node, { filename, backgroundColor: clanTheme.bg, minWidth: 640 });
+      await exportPosterPng(node, { ...part, theme: "clan" });
     } finally {
       setBusyKey(null);
     }
   }
 
-  // "Download PNG" — rasterise the fixtures list (header + every round group).
+  // "Download PNG" — render the fixtures list inside a branded poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-${title}`,
-    backgroundColor: clanTheme.bg,
-    minWidth: 640,
+    title: "Clan Fixtures",
+    subtitle: title.split(" — ")[1] || undefined,
+    theme: "clan",
   });
 
   return (
@@ -291,11 +297,11 @@ export function FixturesPanel({
             <PngDownloadButton
               downloading={busyKey === `round:${group.label}`}
               onDownload={() =>
-                downloadPart(
-                  `round:${group.label}`,
-                  roundRefs.current.get(group.label) ?? null,
-                  `waryaa-${title}-${group.label}`,
-                )
+                downloadPart(`round:${group.label}`, roundRefs.current.get(group.label) ?? null, {
+                  title: group.label,
+                  subtitle: `Clan Fixtures · ${title.split(" — ")[1] || "All rounds"}`,
+                  filename: `waryaa-${title}-${group.label}`,
+                })
               }
             />
           </div>
@@ -308,11 +314,11 @@ export function FixturesPanel({
               onSelect={onSelectMatch}
               downloading={busyKey === `match:${match.id}`}
               onDownload={(node) =>
-                downloadPart(
-                  `match:${match.id}`,
-                  node,
-                  `waryaa-fixture-${match.homeName}-vs-${match.awayName}-${match.id}`,
-                )
+                downloadPart(`match:${match.id}`, node, {
+                  title: `${match.homeName} vs ${match.awayName}`,
+                  subtitle: `${match.tournamentName} · ${roundLabel(match)}`,
+                  filename: `waryaa-fixture-${match.homeName}-vs-${match.awayName}-${match.id}`,
+                })
               }
             />
           ))}

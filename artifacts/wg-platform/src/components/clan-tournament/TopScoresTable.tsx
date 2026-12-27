@@ -66,11 +66,12 @@ function PlayerAvatar({ name, avatarUrl }: { name: string; avatarUrl: string | n
 }
 
 export function TopScoresTable({ players, title, isLoading }: TopScoresTableProps) {
-  // "Download PNG" — rasterise the full top-scores card; the capture widens to
-  // the table's full (min-w) width so no column is ever cut off.
+  // "Download PNG" — render the full top-scores card inside a branded poster.
   const { ref: exportRef, downloading, exportPng } = usePngExport<HTMLElement>({
     filename: `waryaa-${title}`,
-    backgroundColor: clanTheme.bg,
+    title: "Top Scores",
+    subtitle: title.split(" — ")[1] || undefined,
+    theme: "clan",
   });
 
   return (
