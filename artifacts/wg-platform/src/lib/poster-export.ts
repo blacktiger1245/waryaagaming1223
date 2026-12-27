@@ -1,16 +1,21 @@
 /**
  * poster-export.ts — branded PNG poster exports.
  *
- * Instead of screenshotting a bare panel, the export wraps the live element in
- * an off-screen "poster frame" — WARYAA GAMING masthead, headline + subtitle,
- * date chip, glow backdrop and a footer — rasterises the whole frame with
- * html-to-image, then restores the element to its exact place in the page. A
- * same-size invisible placeholder holds its spot while it is away, so the page
- * layout never shifts or flashes during the capture.
+ * Two independent steps, each one simple and battle-tested:
  *
- * Themes:
- *   • "clan" — the indigo / cyan / violet Clan Tournament look.
- *   • "gold" — the dark + gold match report / MVP look.
+ *   1. CAPTURE — the live element is rasterised with html-to-image exactly as it
+ *      appears on screen (transparent background, 2x, download controls filtered
+ *      out, dialog bodies unclipped, wide tables widened). This is the same
+ *      capture path that already works across the site — the DOM is never
+ *      moved, wrapped or cloned by us.
+ *
+ *   2. COMPOSE — the captured PNG is drawn onto a 1080px WARYAA GAMING poster
+ *      with the plain 2D canvas API: gradient backdrop, glow orbs, the WG logo
+ *      masthead, headline + subtitle, date chip, gold hairline and a footer.
+ *      Canvas drawing cannot fail the way DOM cloning can, so the branding can
+ *      never break an export.
+ *
+ * Themes: "clan" (indigo/cyan/violet) and "gold" (dark match-report gold).
  */
 import { toPng } from "html-to-image";
 import { saveImage, notifySaveOutcome } from "@/lib/save-image";
@@ -29,45 +34,61 @@ export interface PosterExportOptions {
   theme?: PosterTheme;
   /** Clear the node's own scroll clipping (dialog bodies) during capture. */
   unclip?: boolean;
-  /** Render scale — 2 gives retina-sharp output. */
-  pixelRatio?: number;
 }
 
 const POSTER_W = 1080;
 const PAD_X = 48;
 const CONTENT_W = POSTER_W - PAD_X * 2;
+const MAX_CANVAS_PIXELS = 26_000_000;
 const WG_LOGO_SRC = `${import.meta.env.BASE_URL}waryaalogo-removebg-preview.png`;
 
 const THEMES = {
   clan: {
-    bg: "linear-gradient(160deg, #101736 0%, #070b1c 52%, #0b1230 100%)",
+    bgTop: "#101736",
+    bgMid: "#070b1c",
+    bgBottom: "#0b1230",
     accent: "#22d3ee",
     title: "#f8fafc",
     muted: "#93a2c9",
-    border: "1px solid rgba(148, 163, 255, 0.22)",
-    chipBorder: "rgba(34, 211, 238, 0.45)",
+    border: "rgba(148, 163, 255, 0.38)",
+    chipBorder: "rgba(34, 211, 238, 0.55)",
     chipBg: "rgba(34, 211, 238, 0.12)",
-    hairline: "linear-gradient(90deg, transparent, #22d3ee 28%, #6366f1 52%, #a855f7 74%, #f472b6 90%, transparent)",
+    hairline: [
+      "rgba(34, 211, 238, 0)",
+      "rgba(34, 211, 238, 0.9)",
+      "rgba(99, 102, 241, 0.9)",
+      "rgba(168, 85, 247, 0.9)",
+      "rgba(244, 114, 182, 0.7)",
+      "rgba(244, 114, 182, 0)",
+    ],
     glowA: "rgba(34, 211, 238, 0.16)",
-    glowB: "rgba(168, 85, 247, 0.20)",
-    footerLine: "rgba(148, 163, 255, 0.16)",
-    canvas: "#070b1c",
+    glowB: "rgba(168, 85, 247, 0.22)",
+    footerLine: "rgba(148, 163, 255, 0.22)",
   },
   gold: {
-    bg: "linear-gradient(160deg, #1b1b1b 0%, #0d0d0d 55%, #141414 100%)",
+    bgTop: "#1c1c1c",
+    bgMid: "#0d0d0d",
+    bgBottom: "#151515",
     accent: "#FFB800",
     title: "#F4F4F5",
     muted: "#9A9A9A",
-    border: "1px solid rgba(255, 153, 0, 0.30)",
-    chipBorder: "rgba(255, 184, 0, 0.45)",
+    border: "rgba(255, 153, 0, 0.40)",
+    chipBorder: "rgba(255, 184, 0, 0.55)",
     chipBg: "rgba(255, 153, 0, 0.12)",
-    hairline: "linear-gradient(90deg, transparent, #FFC24D 30%, #FF9900 62%, transparent)",
-    glowA: "rgba(255, 153, 0, 0.15)",
-    glowB: "rgba(255, 184, 0, 0.08)",
-    footerLine: "rgba(255, 255, 255, 0.10)",
-    canvas: "#0D0D0D",
+    hairline: [
+      "rgba(255, 184, 0, 0)",
+      "rgba(255, 194, 77, 0.95)",
+      "rgba(255, 153, 0, 0.95)",
+      "rgba(255, 153, 0, 0)",
+    ],
+    glowA: "rgba(255, 153, 0, 0.16)",
+    glowB: "rgba(255, 184, 0, 0.10)",
+    footerLine: "rgba(255, 255, 255, 0.16)",
   },
 } as const;
+
+const BRAND_TEXT = "WARYAA GAMING".split("").join(" ");
+const SLOGAN_TEXT = "PLAY • COMPETE • WIN";
 
 /** Strip everything a filename should not carry; `saveImage` appends the .png. */
 function sanitizeFilename(name: string): string {
@@ -83,99 +104,7 @@ function isExportableNode(node: Node): boolean {
   return !(node instanceof HTMLElement && node.dataset.pngIgnore != null);
 }
 
-function el(tag: string, style: string, text?: string): HTMLElement {
-  const element = document.createElement(tag);
-  element.setAttribute("style", style);
-  if (text != null) element.textContent = text;
-  return element;
-}
-
-function posterImage(style: string): HTMLImageElement {
-  const img = document.createElement("img");
-  img.setAttribute("style", style);
-  img.src = WG_LOGO_SRC;
-  img.alt = "Waryaa Gaming";
-  // If the logo is missing, drop it instead of rendering a broken image icon.
-  img.addEventListener("error", () => {
-    img.style.display = "none";
-  });
-  return img;
-}
-
-function buildPoster(options: PosterExportOptions): { wrapper: HTMLDivElement; content: HTMLDivElement } {
-  const t = THEMES[options.theme ?? "clan"];
-  const dateLabel = new Date().toLocaleDateString("en-US", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-
-  const wrapper = el(
-    "div",
-    `position: fixed; left: -20000px; top: 0; width: ${POSTER_W}px; box-sizing: border-box; border-radius: 28px; overflow: hidden; border: ${t.border}; background: ${t.bg}; box-shadow: 0 40px 90px -48px rgba(0, 0, 0, 0.95); font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;`,
-  );
-  wrapper.appendChild(
-    el(
-      "div",
-      `position: absolute; left: -150px; top: -160px; width: 540px; height: 540px; border-radius: 50%; background: radial-gradient(circle, ${t.glowA} 0%, transparent 70%); pointer-events: none;`,
-    ),
-  );
-  wrapper.appendChild(
-    el(
-      "div",
-      `position: absolute; right: -170px; bottom: -180px; width: 580px; height: 580px; border-radius: 50%; background: radial-gradient(circle, ${t.glowB} 0%, transparent 70%); pointer-events: none;`,
-    ),
-  );
-
-  const inner = el("div", "position: relative; z-index: 1; padding: 38px 48px 32px; display: flex; flex-direction: column;");
-
-  // ── Masthead: logo · WARYAA GAMING · headline · subtitle · date chip ──
-  const header = el("div", "display: flex; align-items: center; gap: 22px;");
-  header.appendChild(posterImage("height: 58px; width: auto; flex-shrink: 0; filter: brightness(0) saturate(100%) invert(1);"));
-
-  const brand = el("div", "flex: 1; min-width: 0;");
-  brand.appendChild(el("div", `font-size: 13px; font-weight: 800; letter-spacing: 0.32em; color: ${t.accent};`, "WARYAA GAMING"));
-  brand.appendChild(
-    el(
-      "div",
-      `margin-top: 8px; font-size: 34px; font-weight: 900; line-height: 1.15; color: ${t.title}; overflow-wrap: break-word;`,
-      options.title,
-    ),
-  );
-  if (options.subtitle) {
-    brand.appendChild(
-      el("div", `margin-top: 7px; font-size: 14px; font-weight: 700; color: ${t.muted}; overflow-wrap: break-word;`, options.subtitle),
-    );
-  }
-  header.appendChild(brand);
-  header.appendChild(
-    el(
-      "div",
-      `flex-shrink: 0; align-self: flex-start; border: 1px solid ${t.chipBorder}; background: ${t.chipBg}; border-radius: 999px; padding: 9px 20px; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: ${t.accent};`,
-      dateLabel,
-    ),
-  );
-  inner.appendChild(header);
-
-  inner.appendChild(el("div", `height: 3px; margin: 24px 0 26px; background: ${t.hairline}; border-radius: 2px;`));
-
-  const content = el("div", `width: ${CONTENT_W}px; box-sizing: border-box;`);
-  inner.appendChild(content);
-
-  // ── Footer ──
-  const footer = el(
-    "div",
-    `margin-top: 30px; padding-top: 18px; border-top: 1px solid ${t.footerLine}; display: flex; align-items: center; justify-content: space-between; gap: 20px;`,
-  );
-  footer.appendChild(el("div", `font-size: 12px; font-weight: 800; letter-spacing: 0.28em; color: ${t.muted};`, "WARYAA GAMING"));
-  footer.appendChild(el("div", `font-size: 12px; font-weight: 800; letter-spacing: 0.28em; color: ${t.accent};`, "PLAY • COMPETE • WIN"));
-  inner.appendChild(footer);
-
-  wrapper.appendChild(inner);
-  return { wrapper, content };
-}
-
-function waitFrames(count = 2): Promise<void> {
+function waitFrames(count = 1): Promise<void> {
   return new Promise((resolve) => {
     let left = count;
     const tick = () => {
@@ -187,65 +116,252 @@ function waitFrames(count = 2): Promise<void> {
   });
 }
 
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image failed to load"));
+    img.src = src;
+  });
+}
+
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, radius);
+    return;
+  }
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+/** Word-wrap a headline into at most `maxLines` lines, ellipsising overflow. */
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (!current || ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    lines.push(current);
+    current = word;
+  }
+  if (current) lines.push(current);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  let last = kept[maxLines - 1];
+  while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+    last = last.slice(0, -1);
+  }
+  kept[maxLines - 1] = `${last}…`;
+  return kept;
+}
+
 /**
- * Rasterise `node` inside the branded poster frame and save the PNG with the
- * device's best save flow (blob download on desktop/Android, share sheet on
- * iOS). The node is moved into the frame for the capture and restored to its
- * exact position afterwards.
+ * Rasterise `node` (step 1 — the proven direct capture) and compose it onto the
+ * branded WARYAA poster (step 2 — plain 2D canvas, which cannot fail the way
+ * DOM cloning can), then hand the PNG to the device's best save flow.
  */
 export async function exportPosterPng(node: HTMLElement, options: PosterExportOptions): Promise<void> {
-  const { theme = "clan", unclip = false, pixelRatio = 2 } = options;
-  const t = THEMES[theme];
-  const { wrapper, content } = buildPoster(options);
-
-  // A same-size placeholder keeps the page layout stable while the node visits
-  // the off-screen poster frame.
-  const holder = document.createElement("div");
-  holder.style.width = `${node.offsetWidth}px`;
-  holder.style.height = `${node.offsetHeight}px`;
-  const parent = node.parentNode;
-  const nextSibling = node.nextSibling;
+  const t = THEMES[options.theme ?? "clan"];
   const originalWidth = node.style.width;
   const originalOverflow = node.style.overflow;
   const originalMaxHeight = node.style.maxHeight;
   const originalHeight = node.style.height;
 
-  if (parent) parent.replaceChild(holder, node);
-  content.appendChild(node);
-  node.style.width = `${CONTENT_W}px`;
+  // Widen the node to the poster content width for the capture, so wide tables
+  // and narrow phone layouts export at full size (restored right afterwards).
+  const table = node.querySelector("table");
+  const targetWidth = Math.max(CONTENT_W, table?.scrollWidth ?? 0);
+  node.style.width = `${targetWidth}px`;
   // Dialog bodies scroll inside a max-height box, and html-to-image measures
   // clientHeight — so the capture must unclip the node or it would only export
   // the dialog's visible viewport instead of the full content.
-  if (unclip) {
+  if (options.unclip) {
     node.style.overflow = "visible";
     node.style.maxHeight = "none";
     node.style.height = "auto";
   }
-  document.body.appendChild(wrapper);
 
   try {
-    // Let the poster masthead logo settle, then rasterise the whole frame.
-    const logo = wrapper.querySelector("img");
-    if (logo && typeof (logo as HTMLImageElement).decode === "function") {
-      try {
-        await (logo as HTMLImageElement).decode();
-      } catch {
-        /* keep going — the capture still works without the logo */
-      }
-    }
-    await waitFrames(2);
+    await waitFrames(1);
 
-    const capture = { pixelRatio, backgroundColor: t.canvas, cacheBust: true, filter: isExportableNode };
+    // ── Step 1: capture the live element exactly as it stands ──
+    const capture = { pixelRatio: 2, cacheBust: true, filter: isExportableNode };
     let dataUrl: string;
     try {
-      dataUrl = await toPng(wrapper, capture);
+      dataUrl = await toPng(node, capture);
     } catch (err) {
-      // Cross-origin font embedding can reject the whole capture — retry once
-      // without embedding web fonts (the system fallback font renders instead).
       console.warn("PNG poster export retried without font embedding:", err);
-      dataUrl = await toPng(wrapper, { ...capture, skipFonts: true });
+      dataUrl = await toPng(node, { ...capture, skipFonts: true });
     }
-    notifySaveOutcome(await saveImage(dataUrl, `${sanitizeFilename(options.filename)}.png`));
+    const nodeImg = await loadImage(dataUrl);
+
+    // ── Step 2: compose the branded poster on a canvas ──
+    const measure = document.createElement("canvas").getContext("2d");
+    if (!measure) throw new Error("Canvas 2D is not available");
+    const fontStack = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+    measure.font = `900 34px ${fontStack}`;
+    const titleLines = wrapLines(measure, options.title, CONTENT_W, 2);
+
+    let logo: HTMLImageElement | null = null;
+    try {
+      logo = await loadImage(WG_LOGO_SRC);
+    } catch {
+      logo = null;
+    }
+    const logoH = 54;
+    const logoW = logo ? Math.min(140, Math.round((logo.width / logo.height) * logoH)) : 0;
+
+    // Layout in CSS pixels — multiplied by the render scale at the end.
+    const padTop = 40;
+    const brandX = PAD_X + (logo ? logoW + 22 : 0);
+    const titleBaselines: number[] = [];
+    let cursor = padTop + 18;
+    titleLines.forEach((_, index) => {
+      cursor += 34;
+      titleBaselines.push(cursor);
+      if (index < titleLines.length - 1) cursor += 8;
+    });
+    let headerBottom = cursor + 10;
+    let subtitleBaseline: number | null = null;
+    if (options.subtitle) {
+      subtitleBaseline = headerBottom + 16;
+      headerBottom = subtitleBaseline + 8;
+    }
+    headerBottom = Math.max(headerBottom, padTop + logoH);
+    const hairlineY = headerBottom + 16;
+    const contentY = hairlineY + 3 + 28;
+    const nodeDrawH = nodeImg.height * (CONTENT_W / nodeImg.width);
+    const footerLineY = contentY + nodeDrawH + 30;
+    const footerBaseline = footerLineY + 27;
+    const totalH = Math.ceil(footerBaseline + 22);
+
+    // Render scale — drop to 1x when the poster would exceed canvas limits.
+    let scale = 2;
+    if (POSTER_W * totalH * scale * scale > MAX_CANVAS_PIXELS) {
+      scale = Math.max(1, Math.floor(Math.sqrt(MAX_CANVAS_PIXELS / (POSTER_W * totalH))));
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = POSTER_W * scale;
+    canvas.height = totalH * scale;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D is not available");
+    ctx.scale(scale, scale);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    // Backdrop + glows, clipped to the rounded poster shape.
+    roundedRectPath(ctx, 0, 0, POSTER_W, totalH, 28);
+    ctx.save();
+    ctx.clip();
+    const bg = ctx.createLinearGradient(POSTER_W * 0.3, 0, POSTER_W * 0.7, totalH);
+    bg.addColorStop(0, t.bgTop);
+    bg.addColorStop(0.52, t.bgMid);
+    bg.addColorStop(1, t.bgBottom);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, POSTER_W, totalH);
+    const glow = (x: number, yPos: number, radius: number, color: string) => {
+      const grad = ctx.createRadialGradient(x, yPos, 0, x, yPos, radius);
+      grad.addColorStop(0, color);
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - radius, yPos - radius, radius * 2, radius * 2);
+    };
+    glow(-150, -160, 270, t.glowA);
+    glow(POSTER_W + 170, totalH + 180, 290, t.glowB);
+    ctx.restore();
+
+    // Hairline under the masthead.
+    const hair = ctx.createLinearGradient(PAD_X, 0, POSTER_W - PAD_X, 0);
+    t.hairline.forEach((stop, index) => hair.addColorStop(index / (t.hairline.length - 1), stop));
+    ctx.fillStyle = hair;
+    ctx.fillRect(PAD_X, hairlineY, CONTENT_W, 3);
+
+    if (logo) {
+      ctx.drawImage(logo, PAD_X, padTop - 2, logoW, logoH);
+    }
+
+    ctx.fillStyle = t.accent;
+    ctx.font = `800 13px ${fontStack}`;
+    ctx.fillText(BRAND_TEXT, brandX, padTop + 14);
+
+    ctx.fillStyle = t.title;
+    ctx.font = `900 34px ${fontStack}`;
+    titleBaselines.forEach((baseline, index) => {
+      ctx.fillText(titleLines[index], brandX, baseline);
+    });
+
+    if (subtitleBaseline != null && options.subtitle) {
+      ctx.fillStyle = t.muted;
+      ctx.font = `700 14px ${fontStack}`;
+      ctx.fillText(options.subtitle, brandX, subtitleBaseline);
+    }
+
+    // Date chip (top right).
+    const dateLabel = new Date().toLocaleDateString("en-US", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    ctx.font = `800 12px ${fontStack}`;
+    const chipW = ctx.measureText(dateLabel).width + 40;
+    roundedRectPath(ctx, POSTER_W - PAD_X - chipW, padTop - 6, chipW, 34, 17);
+    ctx.fillStyle = t.chipBg;
+    ctx.fill();
+    ctx.strokeStyle = t.chipBorder;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = t.accent;
+    ctx.textAlign = "center";
+    ctx.fillText(dateLabel, POSTER_W - PAD_X - chipW / 2, padTop + 16);
+    ctx.textAlign = "left";
+
+    // The captured content itself.
+    ctx.drawImage(nodeImg, PAD_X, contentY, CONTENT_W, nodeDrawH);
+
+    // Footer.
+    ctx.fillStyle = t.footerLine;
+    ctx.fillRect(PAD_X, footerLineY, CONTENT_W, 1);
+    ctx.fillStyle = t.muted;
+    ctx.font = `800 12px ${fontStack}`;
+    ctx.fillText(BRAND_TEXT, PAD_X, footerBaseline);
+    ctx.fillStyle = t.accent;
+    ctx.textAlign = "right";
+    ctx.fillText(SLOGAN_TEXT, POSTER_W - PAD_X, footerBaseline);
+    ctx.textAlign = "left";
+
+    // Poster border.
+    roundedRectPath(ctx, 1, 1, POSTER_W - 2, totalH - 2, 27);
+    ctx.strokeStyle = t.border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // ── Hand the finished poster to the device's best save flow ──
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Canvas export failed");
+    notifySaveOutcome(await saveImage(blob, `${sanitizeFilename(options.filename)}.png`));
   } catch (err) {
     console.error("PNG poster export failed:", err);
     toast({
@@ -258,12 +374,5 @@ export async function exportPosterPng(node: HTMLElement, options: PosterExportOp
     node.style.overflow = originalOverflow;
     node.style.maxHeight = originalMaxHeight;
     node.style.height = originalHeight;
-    if (node.parentNode) node.parentNode.removeChild(node);
-    if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
-    if (parent) {
-      if (holder.parentNode === parent) parent.replaceChild(node, holder);
-      else if (nextSibling && nextSibling.parentNode === parent) parent.insertBefore(node, nextSibling);
-      else parent.appendChild(node);
-    }
   }
 }
