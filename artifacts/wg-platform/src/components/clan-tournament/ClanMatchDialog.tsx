@@ -37,7 +37,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiUrl, storageUrl } from "@/lib/api";
 import { ResultSubmission } from "@/components/result-submission";
 import { PngDownloadButton } from "@/components/png-download-button";
-import { exportNodePng } from "@/lib/use-png-export";
+import { exportPosterPng } from "@/lib/poster-export";
 import {
   MatchResultMOTM,
   buildMatchResultData,
@@ -324,7 +324,7 @@ export function ClanMatchDialog({
       ? { label: "Live", color: clanTheme.loss }
       : { label: "Scheduled", color: clanTheme.accentAlt };
 
-  // ── "Download PNG" — the whole match centre as it stands: the tournament ·
+  // ── "Download PNG" — the whole match centre as a branded poster: the tournament ·
   // round header, the team-vs-team scoreboard, the line-up, the opened Match
   // Report & MVP card and every player-vs-player matchup. The dialog body is a
   // max-height scroll box, so the capture unclips it to export the full content.
@@ -336,9 +336,11 @@ export function ClanMatchDialog({
     if (!node || downloading) return;
     setDownloading(true);
     try {
-      await exportNodePng(node, {
+      await exportPosterPng(node, {
         filename: `waryaa-clan-match-${match.homeName}-vs-${match.awayName}-${match.id}`,
-        backgroundColor: clanTheme.surface,
+        title: `${match.homeName} vs ${match.awayName}`,
+        subtitle: `${match.tournamentName} · ${roundLabel(match)}`,
+        theme: "clan",
         unclip: true,
       });
     } finally {
